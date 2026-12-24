@@ -2026,7 +2026,7 @@ def paper_cam_stage(key):
 
 
 def phone_shot(key):
-    """كاميرا داخل الصفحة. إن منعها الهاتف، يفتح زر التصوير كاميرا الهاتف. تُرجع صورة JPEG أو None."""
+    """كاميرا داخل الصفحة. تُجرَّب أولاً عند كل ضغطة. إن رفضها الهاتف فعلاً، تفتح الضغطة التالية كاميرا الهاتف. تُرجع صورة JPEG أو None."""
     inbox_label = f"cam-inbox-{key}"
     seq = int(st.session_state.get(f"_cam_seq_{key}", 0))
     incoming = st.file_uploader(
@@ -2080,16 +2080,39 @@ def phone_shot(key):
             stream = null;
             if (video) video.srcObject = null;
           }}
-          function findInbox() {{
+          function inboxBox() {{
             const boxes = Array.from(document.querySelectorAll('[data-testid="stFileUploader"]'));
-            const box = boxes.find(function (n) {{
+            return boxes.find(function (n) {{
               const wrap = n.closest('[data-testid="stElementContainer"]') || n.parentElement || n;
               const text = ((wrap && wrap.textContent) || "") + " " + (n.textContent || "");
               return text.indexOf(inboxLabel) !== -1;
-            }});
+            }}) || null;
+          }}
+          function findInbox() {{
+            const box = inboxBox();
             const inBox = box ? box.querySelector('input[type="file"]') : null;
             if (inBox) return inBox;
             return rearBtn ? rearBtn.querySelector('input[type="file"]') : null;
+          }}
+          function restoreInPage() {{
+            const input = rearBtn ? rearBtn.querySelector('input[type="file"]') : null;
+            const box = inboxBox();
+            if (input && box) {{
+              box.appendChild(input);
+              input.removeAttribute("capture");
+              input.style.position = "";
+              input.style.inset = "";
+              input.style.width = "";
+              input.style.height = "";
+              input.style.opacity = "";
+              input.style.display = "";
+              input.style.zIndex = "";
+              input.style.cursor = "";
+            }}
+            if (note) {{
+              note.hidden = true;
+              note.textContent = "";
+            }}
           }}
           function phoneDevice() {{
             const ua = navigator.userAgent || "";
@@ -2292,13 +2315,20 @@ def phone_shot(key):
             stopStream();
             if (hadStream) await sleep(800);
             if (!navigator.mediaDevices || !navigator.mediaDevices.getUserMedia) {{
-              setStatus("الكاميرا داخل الصفحة غير متاحة. اسمح بها من إعدادات المتصفح.");
+              if (phoneDevice()) {{
+                usePhoneCamera();
+                return;
+              }}
+              setStatus("تعذر فتح الكاميرا. أغلق ثم أعد المحاولة.");
               return;
             }}
             showAllow(false);
-            setStatus("الكاميرا تفتح الآن…");
             try {{
               stream = await openRearStream();
+              if (openBox) openBox.hidden = true;
+              if (camBox) camBox.hidden = false;
+              if (camBox && camBox.scrollIntoView) camBox.scrollIntoView({{ block: "start", inline: "nearest" }});
+              setStatus("الكاميرا تفتح الآن…");
               if (!(await playPreview())) {{
                 stopStream();
                 await sleep(800);
@@ -2396,9 +2426,7 @@ def phone_shot(key):
             pushFile(new File([blob], "page.jpg", {{ type: blob.type || "image/jpeg" }}));
           }}
           function openCam() {{
-            if (openBox) openBox.hidden = true;
-            if (camBox) camBox.hidden = false;
-            if (camBox && camBox.scrollIntoView) camBox.scrollIntoView({{ block: "start", inline: "nearest" }});
+            restoreInPage();
             startCam();
           }}
           function closeCam() {{
@@ -2414,12 +2442,14 @@ def phone_shot(key):
           }});
           if (phoneDevice() && navigator.permissions && navigator.permissions.query) {{
             navigator.permissions.query({{ name: "camera" }}).then(function (perm) {{
-              if (perm.state === "denied") usePhoneCamera();
               perm.onchange = function () {{
-                if (perm.state === "denied") usePhoneCamera();
+                if (perm.state === "granted" || perm.state === "prompt") restoreInPage();
               }};
             }}).catch(function () {{}});
           }}
+          window.addEventListener("pageshow", function () {{
+            restoreInPage();
+          }});
           allowBtn && allowBtn.addEventListener("click", startCam);
           closeBtn && closeBtn.addEventListener("click", closeCam);
           shotBtn && shotBtn.addEventListener("click", capture);
