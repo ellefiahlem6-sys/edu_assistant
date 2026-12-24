@@ -1653,8 +1653,8 @@ def paper_cam_stage(key):
             <div class="paper-cam-frame" id="paper-cam-frame-{dom_key}"></div>
             <div class="paper-cam-hint" id="paper-cam-hint-{dom_key}">ضع الورقة داخل الإطار</div>
           </div>
-          <div class="paper-cam-bar" id="paper-cam-livebar-{dom_key}" style="display:grid;grid-template-columns:repeat(3,minmax(0,1fr));gap:8px;padding:14px 6px 6px;">
-            <button type="button" class="paper-cam-side" id="paper-cam-native-{dom_key}" style="background:#334155;color:#fff;border:0;border-radius:12px;padding:12px 6px;font-weight:800;width:100%;min-width:0;">كاميرا الهاتف</button>
+          <div class="paper-cam-bar" id="paper-cam-livebar-{dom_key}" style="display:grid;grid-template-columns:repeat(2,minmax(0,1fr));gap:8px;padding:14px 6px 6px;">
+            <button type="button" class="paper-cam-side" id="paper-cam-native-{dom_key}" hidden style="background:#334155;color:#fff;border:0;border-radius:12px;padding:12px 6px;font-weight:800;width:100%;min-width:0;">كاميرا النظام</button>
             <button type="button" class="paper-cam-side" id="paper-cam-flip-{dom_key}" style="background:#334155;color:#fff;border:0;border-radius:12px;padding:12px 6px;font-weight:800;width:100%;min-width:0;">الأمامية</button>
             <button type="button" class="paper-cam-side" id="paper-cam-close-{dom_key}" style="background:#334155;color:#fff;border:0;border-radius:12px;padding:12px 6px;font-weight:800;width:100%;min-width:0;">أغلق</button>
             <div class="paper-cam-shot-row" style="grid-column:1/-1;display:flex;justify-content:center;align-items:center;padding-top:4px;">
@@ -1736,53 +1736,84 @@ def paper_cam_stage(key):
             input.dispatchEvent(new Event("change", {{ bubbles: true }}));
             setStatus("جاري حفظ الصفحة…");
           }}
+          function layoutBar() {{
+            if (!livebar) return;
+            const three = nativeBtn && !nativeBtn.hidden;
+            livebar.style.setProperty("grid-template-columns", three ? "repeat(3, minmax(0, 1fr))" : "repeat(2, minmax(0, 1fr))", "important");
+          }}
+          function showNativeFallback(text) {{
+            if (nativeBtn) nativeBtn.hidden = false;
+            layoutBar();
+            setStatus(text);
+          }}
+          async function waitForFrame() {{
+            await new Promise(function (resolve) {{
+              if (video.videoWidth) return resolve();
+              const done = function () {{ resolve(); }};
+              video.addEventListener("loadedmetadata", done, {{ once: true }});
+              setTimeout(done, 1200);
+            }});
+            return video.videoWidth > 0;
+          }}
           async function startCam() {{
             stopStream();
             showLive();
+            let box = video.getBoundingClientRect();
+            for (let wait = 0; wait < 8 && (box.width < 8 || box.height < 8); wait++) {{
+              await new Promise(function (resolve) {{ setTimeout(resolve, 150); }});
+              box = video.getBoundingClientRect();
+            }}
+            if (box.width < 8 || box.height < 8) {{
+              setStatus("الكاميرا تنتظر الظهور…");
+              return;
+            }}
+            video.muted = true;
+            video.playsInline = true;
+            video.setAttribute("playsinline", "");
+            video.setAttribute("webkit-playsinline", "");
             if (nativeInput) nativeInput.setAttribute("capture", facing);
             if (flipBtn) flipBtn.textContent = facing === "environment" ? "الأمامية" : "الخلفية";
             if (!navigator.mediaDevices || !navigator.mediaDevices.getUserMedia) {{
-              setStatus(facing === "environment"
-                ? "الكاميرا المباشرة غير متاحة هنا. استعمل كاميرا الهاتف من الخلف."
-                : "الكاميرا المباشرة غير متاحة هنا. استعمل كاميرا الهاتف من الأمام.");
+              showNativeFallback("الكاميرا داخل الصفحة غير متاحة. استعمل كاميرا النظام.");
               return;
             }}
-            const tries = facing === "user"
-              ? [
-                  {{ facingMode: {{ exact: "user" }}, width: {{ ideal: 1280 }}, height: {{ ideal: 720 }} }},
-                  {{ facingMode: {{ ideal: "user" }}, width: {{ ideal: 1280 }}, height: {{ ideal: 720 }} }},
-                  {{ facingMode: "user" }},
-                  true
-                ]
-              : [
-                  {{ facingMode: {{ exact: "environment" }}, width: {{ ideal: 1920 }}, height: {{ ideal: 1080 }} }},
-                  {{ facingMode: {{ ideal: "environment" }}, width: {{ ideal: 1920 }}, height: {{ ideal: 1080 }} }},
-                  {{ facingMode: "environment", width: {{ ideal: 1280 }}, height: {{ ideal: 720 }} }},
-                  true
-                ];
+            const mild = facing === "user"
+              ? {{ facingMode: {{ ideal: "user" }}, width: {{ ideal: 1280 }}, height: {{ ideal: 720 }} }}
+              : {{ facingMode: {{ ideal: "environment" }}, width: {{ ideal: 1280 }}, height: {{ ideal: 720 }} }};
+            const plain = facing === "user" ? {{ facingMode: "user" }} : {{ facingMode: "environment" }};
+            const tries = [mild, plain, true];
             let opened = false;
             for (let i = 0; i < tries.length; i++) {{
               try {{
                 stream = await navigator.mediaDevices.getUserMedia({{ audio: false, video: tries[i] }});
                 video.srcObject = stream;
                 await video.play();
-                opened = true;
-                if (facing === "user") {{
-                  setStatus(i < 3
-                    ? "الكاميرا الأمامية جاهزة. صوّر الصفحة ثم اعتمدها."
-                    : "الكاميرا جاهزة. صوّر الصفحة ثم اعتمدها.");
-                }} else {{
-                  setStatus(i < 3
-                    ? "الكاميرا الخلفية جاهزة. صوّر الصفحة ثم اعتمدها."
-                    : "الكاميرا جاهزة. صوّر الصفحة ثم اعتمدها.");
+                if (!(await waitForFrame())) {{
+                  stopStream();
+                  video.srcObject = null;
+                  continue;
                 }}
+                opened = true;
+                if (nativeBtn) nativeBtn.hidden = true;
+                layoutBar();
+                const mode = (stream.getVideoTracks()[0].getSettings() || {{}}).facingMode;
+                if (facing === "environment" && mode === "user" && i < tries.length - 1) {{
+                  stopStream();
+                  video.srcObject = null;
+                  opened = false;
+                  continue;
+                }}
+                setStatus(mode === "user"
+                  ? "الكاميرا الأمامية جاهزة. صوّر الصفحة ثم اعتمدها."
+                  : "الكاميرا الخلفية جاهزة. صوّر الصفحة ثم اعتمدها.");
                 break;
               }} catch (err) {{
                 stopStream();
+                video.srcObject = null;
               }}
             }}
             if (!opened) {{
-              setStatus("اسمح بالكاميرا، أو استعمل كاميرا الهاتف.");
+              showNativeFallback("الصورة لم تظهر. اسمح بالكاميرا، أو استعمل كاميرا النظام.");
             }}
           }}
           function capture() {{
@@ -1813,7 +1844,7 @@ def paper_cam_stage(key):
           }}
           if (livebar) {{
             livebar.style.setProperty("display", "grid", "important");
-            livebar.style.setProperty("grid-template-columns", "repeat(3, minmax(0, 1fr))", "important");
+            livebar.style.setProperty("grid-template-columns", nativeBtn && !nativeBtn.hidden ? "repeat(3, minmax(0, 1fr))" : "repeat(2, minmax(0, 1fr))", "important");
             livebar.style.setProperty("gap", "8px", "important");
           }}
           [nativeBtn, flipBtn, closeBtn].forEach(function (btn) {{
@@ -1868,7 +1899,17 @@ def paper_cam_stage(key):
     return jpg
 
 
-def capture_sources(key, *, file_label="📁 أو اختر من المعرض والملفات", multiple=True, allowed=None, camera_only=False):
+def close_other_cameras(keep=None):
+    for name in list(st.session_state.keys()):
+        if str(name).startswith("_cam_open_") and name != f"_cam_open_{keep}":
+            st.session_state[name] = False
+    if keep != "calib_live":
+        st.session_state.calib_cam_open = False
+    if keep != "grade_live":
+        st.session_state.grade_cam_open = False
+
+
+def capture_sources(key, *, file_label="المعرض — أي صورة أو ملف من الهاتف", multiple=True, allowed=None, camera_only=False):
     """زر يفتح كاميرا كبيرة، ثم المعرض. الصور تتجمع صفحة بعد صفحة."""
     allowed = allowed or (IMG_TYPES + DOC_TYPES)
     bag = st.session_state.setdefault(f"_shots_{key}", [])
@@ -1877,6 +1918,7 @@ def capture_sources(key, *, file_label="📁 أو اختر من المعرض و�
     cam_open = bool(st.session_state.get(open_key))
     b1, b2 = st.columns(2)
     if b1.button("صوّر الصفحة", type="primary", key=f"{key}_open", use_container_width=True, disabled=cam_open):
+        close_other_cameras(key)
         st.session_state[open_key] = True
         st.rerun()
     if b2.button("أغلق الكاميرا", key=f"{key}_close", use_container_width=True, disabled=not cam_open):
@@ -3028,15 +3070,16 @@ button[kind="primary"]:hover, [data-testid="stBaseButton-primary"]:hover {
   position: relative; width: 100%; min-height: min(68vh, 620px); background: #000;
   border-radius: 16px; overflow: hidden; }
 .paper-cam-stage video, .paper-cam-stage img {
-  width: 100%; height: min(68vh, 620px); object-fit: contain; background: #000; display: block; }
+  position: relative; z-index: 1; width: 100%; height: min(68vh, 620px);
+  object-fit: contain; background: #111; display: block; }
 .paper-cam-frame {
-  pointer-events: none; position: absolute; inset: 8% 7%; border: 2px solid rgba(255,255,255,.85);
-  border-radius: 10px; box-shadow: 0 0 0 999px rgba(0,0,0,.28); }
+  pointer-events: none; z-index: 2; position: absolute; inset: 8% 7%; border: 2px solid rgba(255,255,255,.85);
+  border-radius: 10px; }
 .paper-cam-hint {
-  position: absolute; left: 0; right: 0; top: 12px; text-align: center; color: #fff;
+  z-index: 3; position: absolute; left: 0; right: 0; top: 12px; text-align: center; color: #fff;
   font-weight: 700; text-shadow: 0 1px 8px #000; }
 .paper-cam-bar {
-  display: grid !important; grid-template-columns: repeat(3, minmax(0, 1fr)) !important;
+  display: grid !important; grid-template-columns: repeat(2, minmax(0, 1fr)) !important;
   gap: 8px; padding: 14px 6px 6px; align-items: center; }
 .paper-cam-shot-row {
   grid-column: 1 / -1; display: flex; justify-content: center; align-items: center; padding-top: 4px; }
@@ -4147,9 +4190,9 @@ with tab_grader:
                 st.markdown("**امتحان لم يُنشأ هنا**")
                 st.caption("صوّر ورقة الامتحان، ثم سلّم الإصلاح. بلا سلّم لا يبدأ التصحيح.")
                 st.markdown("**ورقة الامتحان**")
-                exam_files = capture_sources("exam_src", file_label="📁 أو اختر من المعرض والملفات")
+                exam_files = capture_sources("exam_src", file_label="المعرض — أي صورة أو ملف من الهاتف")
                 st.markdown("**سلّم الإصلاح**")
-                barem_files = capture_sources("barem_src", file_label="📁 أو اختر من المعرض والملفات")
+                barem_files = capture_sources("barem_src", file_label="المعرض — أي صورة أو ملف من الهاتف")
                 _new_exam = [(f.name, f.getvalue()) for f in (exam_files or [])]
                 _new_barem_files = [(f.name, f.getvalue()) for f in (barem_files or [])]
                 if _new_exam:
@@ -4258,6 +4301,7 @@ with tab_grader:
                 _calib_open = bool(st.session_state.get("calib_cam_open"))
                 k1, k2 = st.columns(2)
                 if k1.button("صوّر الصفحة", type="primary", key="calib_cam_open_btn", use_container_width=True, disabled=_calib_open):
+                    close_other_cameras("calib_live")
                     st.session_state.calib_cam_open = True
                     st.rerun()
                 if k2.button("أغلق الكاميرا", key="calib_cam_close_btn", use_container_width=True, disabled=not _calib_open):
@@ -4283,9 +4327,10 @@ with tab_grader:
                             st.session_state.setdefault("_shot_dismiss_calib_live", set()).add(sid)
                             st.session_state["calib_bag"][_cc] = [x for x in shots_now if x[0] != sid]
                             st.rerun()
-                with st.expander("أو اختر صفحات هذه الورقة من المعرض"):
+                st.caption("المعرض يبقى متاحاً: اختر أي صورة أو ملف من الهاتف، بلا كاميرا.")
+                with st.container(border=True):
                     uploaded_now = st.file_uploader(
-                        "صفحات الورقة المصححة",
+                        "المعرض — صفحات الورقة المصححة",
                         accept_multiple_files=True,
                         type=["jpg", "jpeg", "png", "pdf"],
                         key=f"calib_files_{_cc}",
@@ -4467,6 +4512,7 @@ with tab_grader:
             cam_open = bool(st.session_state.get("grade_cam_open"))
             c_open, c_close = st.columns(2)
             if c_open.button("صوّر الصفحة", type="primary", key="grade_cam_open_btn", use_container_width=True, disabled=cam_open):
+                close_other_cameras("grade_live")
                 st.session_state.grade_cam_open = True
                 st.rerun()
             if c_close.button("أغلق الكاميرا", key="grade_cam_close_btn", use_container_width=True, disabled=not cam_open):
@@ -4496,9 +4542,10 @@ with tab_grader:
             if "stu_name_0" not in st.session_state:
                 st.session_state["stu_name_0"] = names_store.get(0, "")
             names_store[0] = str(st.text_input("اسم التلميذ (اختياري)", key="stu_name_0")).strip()
-            with st.expander("أو اختر صفحات هذه الورقة من المعرض"):
+            st.caption("المعرض يبقى متاحاً: اختر أي صورة أو ملف من الهاتف، بلا كاميرا.")
+            with st.container(border=True):
                 uploaded_now = st.file_uploader(
-                    "صفحات ورقة التلميذ",
+                    "المعرض — صفحات ورقة التلميذ",
                     accept_multiple_files=True,
                     type=["jpg", "jpeg", "png", "pdf"],
                     key="stu_files_0",
