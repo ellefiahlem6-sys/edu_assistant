@@ -2079,7 +2079,51 @@ def phone_shot(key):
             input.style.display = "block";
             input.style.zIndex = "5";
             input.style.cursor = "pointer";
+            bindShrink(input);
             return input;
+          }}
+          function bindShrink(input) {{
+            if (!input || input.dataset.shrinkBound === "1") return;
+            input.dataset.shrinkBound = "1";
+            input.addEventListener("change", function (ev) {{
+              if (input.dataset.shrinkPass === "1") {{ input.dataset.shrinkPass = ""; return; }}
+              const files = Array.from(input.files || []);
+              if (!files.length) return;
+              ev.stopImmediatePropagation();
+              setStatus("جاري تجهيز الصفحة…");
+              Promise.all(files.map(shrinkFile)).then(function (ready) {{
+                const dt = new DataTransfer();
+                ready.forEach(function (file) {{ dt.items.add(file); }});
+                input.dataset.shrinkPass = "1";
+                input.files = dt.files;
+                input.dispatchEvent(new Event("change", {{ bubbles: true }}));
+              }}).catch(function () {{
+                input.dataset.shrinkPass = "1";
+                input.dispatchEvent(new Event("change", {{ bubbles: true }}));
+              }});
+            }}, true);
+          }}
+          function shrinkFile(file) {{
+            const image = (file.type || "").indexOf("image/") === 0 || /\\.(jpe?g|png|webp|heic|heif)$/i.test(file.name || "");
+            if (!image) return Promise.resolve(file);
+            return new Promise(function (resolve) {{
+              const img = new Image();
+              const url = URL.createObjectURL(file);
+              img.onload = function () {{
+                const maxSide = 1600;
+                const scale = Math.min(1, maxSide / Math.max(img.width, img.height));
+                const canvas = document.createElement("canvas");
+                canvas.width = Math.max(1, Math.round(img.width * scale));
+                canvas.height = Math.max(1, Math.round(img.height * scale));
+                canvas.getContext("2d").drawImage(img, 0, 0, canvas.width, canvas.height);
+                canvas.toBlob(function (blob) {{
+                  URL.revokeObjectURL(url);
+                  resolve(blob ? new File([blob], "page.jpg", {{ type: "image/jpeg" }}) : file);
+                }}, "image/jpeg", 0.82);
+              }};
+              img.onerror = function () {{ URL.revokeObjectURL(url); resolve(file); }};
+              img.src = url;
+            }});
           }}
           function openCam() {{
             if (openBox) openBox.hidden = true;
@@ -2099,7 +2143,7 @@ def phone_shot(key):
     if incoming is None:
         return None
     raw = incoming.getvalue()
-    jpg = coerce_image(raw) or raw
+    jpg = shrink(coerce_image(raw) or raw)
     st.session_state[f"_cam_seq_{key}"] = seq + 1
     return jpg
 
@@ -2157,7 +2201,50 @@ def gallery_box(inbox_label):
             input.style.display = "block";
             input.style.zIndex = "5";
             input.style.cursor = "pointer";
+            bindShrink(input);
             return input;
+          }}
+          function bindShrink(input) {{
+            if (!input || input.dataset.shrinkBound === "1") return;
+            input.dataset.shrinkBound = "1";
+            input.addEventListener("change", function (ev) {{
+              if (input.dataset.shrinkPass === "1") {{ input.dataset.shrinkPass = ""; return; }}
+              const files = Array.from(input.files || []);
+              if (!files.length) return;
+              ev.stopImmediatePropagation();
+              Promise.all(files.map(shrinkFile)).then(function (ready) {{
+                const dt = new DataTransfer();
+                ready.forEach(function (file) {{ dt.items.add(file); }});
+                input.dataset.shrinkPass = "1";
+                input.files = dt.files;
+                input.dispatchEvent(new Event("change", {{ bubbles: true }}));
+              }}).catch(function () {{
+                input.dataset.shrinkPass = "1";
+                input.dispatchEvent(new Event("change", {{ bubbles: true }}));
+              }});
+            }}, true);
+          }}
+          function shrinkFile(file) {{
+            const image = (file.type || "").indexOf("image/") === 0 || /\\.(jpe?g|png|webp|heic|heif)$/i.test(file.name || "");
+            if (!image) return Promise.resolve(file);
+            return new Promise(function (resolve) {{
+              const img = new Image();
+              const url = URL.createObjectURL(file);
+              img.onload = function () {{
+                const maxSide = 1600;
+                const scale = Math.min(1, maxSide / Math.max(img.width, img.height));
+                const canvas = document.createElement("canvas");
+                canvas.width = Math.max(1, Math.round(img.width * scale));
+                canvas.height = Math.max(1, Math.round(img.height * scale));
+                canvas.getContext("2d").drawImage(img, 0, 0, canvas.width, canvas.height);
+                canvas.toBlob(function (blob) {{
+                  URL.revokeObjectURL(url);
+                  resolve(blob ? new File([blob], (file.name || "photo").replace(/\\.[^.]+$/, "") + ".jpg", {{ type: "image/jpeg" }}) : file);
+                }}, "image/jpeg", 0.82);
+              }};
+              img.onerror = function () {{ URL.revokeObjectURL(url); resolve(file); }};
+              img.src = url;
+            }});
           }}
           let tries = 0;
           function boot() {{
@@ -2206,14 +2293,28 @@ def capture_sources(key, *, file_label="المعرض — أي صورة أو مل
         _hide_cam_inboxes()
         gallery_box(inbox)
         uploaded = norm_files(list(up) if isinstance(up, list) else ([up] if up else []), allowed)
-        if uploaded:
-            st.caption(f"من المعرض: {len(uploaded)}")
-            for f in uploaded:
+        kept_up = []
+        for f in uploaded or []:
+            data = f.getvalue()
+            if is_image_name(f.name) or coerce_image(data):
+                data = shrink(coerce_image(data) or data)
+                f = UpFile(f.name.rsplit(".", 1)[0] + ".jpg", data)
+            sid = _digest(data)
+            if sid in dismissed:
+                continue
+            kept_up.append((sid, f))
+        uploaded = [f for _, f in kept_up]
+        if kept_up:
+            st.caption(f"من المعرض: {len(kept_up)}")
+            for sid, f in kept_up:
                 data = f.getvalue()
                 if is_image_name(f.name):
                     st.image(data, caption=f.name, use_container_width=True)
                 else:
                     st.write(f"ملف: {f.name}")
+                if st.button("حذف", key=f"{key}_updel_{sid}"):
+                    dismissed.add(sid)
+                    st.rerun()
     if bag:
         st.caption(f"الصفحات المصوَّرة: {len(bag)}")
         cols = st.columns(min(len(bag), 3))
@@ -4481,14 +4582,6 @@ with tab_grader:
             exam_text, _bf_text = _ec[1], _ec[2]
         else:
             exam_text, _bf_text = "", ""
-            if _ek[0] or _ek[1]:
-                try:
-                    exam_text = "\n".join(x for x in (read_any(f.name, f.getvalue()) for f in exam_files) if x).strip()
-                    _bf_text = "\n".join(x for x in (read_any(f.name, f.getvalue()) for f in barem_files) if x).strip()
-                except Exception:
-                    log.exception("exam/barem read")
-                    st.warning("تعذرت قراءة إحدى الصورتين. صوّر صفحة أوضح.")
-                st.session_state["_exam_cache"] = (_ek, exam_text, _bf_text)
         _typed_barem = str(st.session_state.get("barem_text") or st.session_state.get("_grade_barem_text") or "").strip()
         if _typed_barem:
             st.session_state["_grade_barem_text"] = _typed_barem
@@ -4593,6 +4686,12 @@ with tab_grader:
                     st.session_state["_grade_barem_files"] = _new_barem_files
                 elif st.session_state.get("_grade_barem_files"):
                     barem_files = [UpFile(name, data) for name, data in st.session_state["_grade_barem_files"]]
+                _exam_gone = st.session_state.get("_shot_dismiss_exam_src") or set()
+                _barem_gone = st.session_state.get("_shot_dismiss_barem_src") or set()
+                exam_files = [f for f in (exam_files or []) if _digest(f.getvalue()) not in _exam_gone]
+                barem_files = [f for f in (barem_files or []) if _digest(f.getvalue()) not in _barem_gone]
+                st.session_state["_grade_exam_files"] = [(f.name, f.getvalue()) for f in exam_files]
+                st.session_state["_grade_barem_files"] = [(f.name, f.getvalue()) for f in barem_files]
                 if "barem_text" not in st.session_state and st.session_state.get("_grade_barem_text"):
                     st.session_state.barem_text = st.session_state.get("_grade_barem_text")
                 barem_text = st.text_area("أو اكتب السلّم هنا إن كان قصيراً", key="barem_text", height=90,
@@ -4606,14 +4705,18 @@ with tab_grader:
                     exam_text, _bf_text = _ec[1], _ec[2]
                 else:
                     exam_text, _bf_text = "", ""
-                    if _ek[0] or _ek[1]:
+                    if _ec and _ec[0] != _ek:
+                        st.session_state.pop("_exam_cache", None)
+                if (exam_files or barem_files) and st.button("اقرأ السلّم من الصور", key="read_barem_photos", use_container_width=True):
+                    with st.spinner("أقرأ الصور..."):
                         try:
                             exam_text = "\n".join(x for x in (read_any(f.name, f.getvalue()) for f in exam_files) if x).strip()
                             _bf_text = "\n".join(x for x in (read_any(f.name, f.getvalue()) for f in barem_files) if x).strip()
+                            st.session_state["_exam_cache"] = (_ek, exam_text, _bf_text)
                         except Exception:
                             log.exception("exam/barem read")
                             st.warning("تعذرت قراءة إحدى الصورتين. صوّر صفحة أوضح.")
-                        st.session_state["_exam_cache"] = (_ek, exam_text, _bf_text)
+                    st.rerun()
                 barem = (str(barem_text or "").strip() + "\n" + _bf_text).strip()
                 _barem_token = f"{_pick}|{hashlib.sha1(barem.encode('utf-8', 'ignore')).hexdigest()[:12]}|{len(exam_files or [])}"
                 if not exam_files:
