@@ -833,22 +833,112 @@ def create_class_report_doc(results, lang, m, class_name="", exam_title="", date
     return finish(doc)
 
 
+def _soffice_exe():
+    import shutil
+    for name in ("soffice", "libreoffice"):
+        found = shutil.which(name)
+        if found:
+            return found
+    for path in (
+        r"C:\Program Files\LibreOffice\program\soffice.exe",
+        r"C:\Program Files (x86)\LibreOffice\program\soffice.exe",
+    ):
+        if os.path.isfile(path):
+            return path
+    return None
+
+
+def _word_installed():
+    if os.name != "nt":
+        return False
+    return any(os.path.isfile(path) for path in (
+        r"C:\Program Files\Microsoft Office\root\Office16\WINWORD.EXE",
+        r"C:\Program Files (x86)\Microsoft Office\root\Office16\WINWORD.EXE",
+    ))
+
+
+def _pdf_via_word(src, dst):
+    """يحوّل ملفاً عبر Word على ويندوز. يغلق Word فقط إن كنّا نحن من فتحناه."""
+    import subprocess
+    script = r"""
+$ErrorActionPreference = 'Stop'
+$src = $env:EDU_DOCX
+$dst = $env:EDU_PDF
+$word = $null
+$doc = $null
+$openedHere = $false
+try {
+  $word = New-Object -ComObject Word.Application
+  $word.Visible = $false
+  $word.DisplayAlerts = 0
+  $doc = $word.Documents.Open($src)
+  $doc.SaveAs([ref]$dst, [ref]17)
+  $doc.Close($false)
+  $doc = $null
+} finally {
+  if ($doc) { try { $doc.Close($false) } catch {} }
+  if ($word -and $word.Documents.Count -eq 0) { try { $word.Quit() } catch {} }
+}
+"""
+    env = os.environ.copy()
+    env["EDU_DOCX"] = src
+    env["EDU_PDF"] = dst
+    subprocess.run(
+        ["powershell", "-NoProfile", "-ExecutionPolicy", "Bypass", "-Command", script],
+        check=False, timeout=120, capture_output=True, env=env,
+    )
+    return os.path.isfile(dst) and os.path.getsize(dst) > 0
+
+
 def docx_to_pdf(data):
-    """يحوّل Word إلى PDF إن كان LibreOffice متوفراً، وإلا يُرجع None."""
-    import shutil, subprocess, tempfile
-    exe = shutil.which("soffice") or shutil.which("libreoffice")
-    if not exe:
-        return None
+    """يحوّل Word إلى PDF عبر LibreOffice، أو عبر Word على ويندوز إن لزم."""
+    import subprocess, tempfile
     try:
         with tempfile.TemporaryDirectory() as d:
             src = os.path.join(d, "r.docx")
-            open(src, "wb").write(data)
-            subprocess.run([exe, "--headless", "--convert-to", "pdf", "--outdir", d, src],
-                           check=True, timeout=120, capture_output=True)
-            return open(os.path.join(d, "r.pdf"), "rb").read()
+            dst = os.path.join(d, "r.pdf")
+            with open(src, "wb") as f:
+                f.write(data)
+            exe = _soffice_exe()
+            if exe:
+                subprocess.run([exe, "--headless", "--convert-to", "pdf", "--outdir", d, src],
+                               check=True, timeout=120, capture_output=True)
+            elif _word_installed():
+                if not _pdf_via_word(src, dst):
+                    return None
+            else:
+                return None
+            if not os.path.isfile(dst):
+                return None
+            with open(dst, "rb") as f:
+                return f.read()
     except Exception:
         log.exception("pdf convert")
         return None
+
+
+def paper_pdf(data, key):
+    digest = hashlib.md5(data).hexdigest()
+    slot = f"_pdf_cache_{key}"
+    hit = st.session_state.get(slot)
+    if isinstance(hit, tuple) and hit[0] == digest:
+        return hit[1]
+    pdf = docx_to_pdf(data)
+    st.session_state[slot] = (digest, pdf)
+    return pdf
+
+
+def download_pair(docx_data, stem, key, word_label="⬇️ Word", pdf_label="📕 PDF", primary=False):
+    c1, c2 = st.columns(2)
+    c1.download_button(word_label, docx_data, f"{stem}.docx", DOCX_MIME,
+                       type="primary" if primary else "secondary", use_container_width=True, key=f"dl_docx_{key}")
+    pdf = paper_pdf(docx_data, key)
+    if pdf:
+        c2.download_button(pdf_label, pdf, f"{stem}.pdf", "application/pdf",
+                           use_container_width=True, key=f"dl_pdf_{key}")
+    else:
+        c2.button(pdf_label, disabled=True, use_container_width=True, key=f"dl_pdf_na_{key}",
+                  help="تعذّر تجهيز PDF الآن. حمّل Word ثم احفظه PDF من Word.")
 
 # <<WORD-END>>
 
@@ -1089,8 +1179,11 @@ def session_create(user):
     tok = uuid.uuid4().hex + uuid.uuid4().hex[:8]
     try:
         conn = db()
-        conn.execute("INSERT INTO sessions VALUES (?,?,?,?,?,?,?)",
-                     (tok, user["owner"], user.get("email") or "", user.get("display") or "", "", "", datetime.now().isoformat(timespec="seconds")))
+        conn.execute(
+            "INSERT INTO sessions (token, owner, email, display, lesson_chat, exam_chat, created, desk) VALUES (?,?,?,?,?,?,?,?)",
+            (tok, user["owner"], user.get("email") or "", user.get("display") or "", "", "",
+             datetime.now().isoformat(timespec="seconds"), ""),
+        )
         conn.commit()
         conn.close()
     except Exception:
@@ -1136,6 +1229,15 @@ def _desk_snapshot():
         "prep_section": section,
         "axis": axis,
         "lesson": lesson,
+        "exam_grade": st.session_state.get("exam_grade"),
+        "exam_section": st.session_state.get("exam_section"),
+        "exam_type": st.session_state.get("ex_type"),
+        "exam_duration": st.session_state.get("ex_duration"),
+        "exam_total": st.session_state.get("ex_total"),
+        "name": prof("name"),
+        "school": prof("school"),
+        "identity_ok": bool(st.session_state.get("pf_identity_ok")),
+        "language_locked": bool(st.session_state.get("pf_language_locked")),
     }
 
 
@@ -1645,7 +1747,7 @@ PROFILE_DEFAULTS = {
     "name": "", "school": "المعهد الثانوي", "cycle": "إعدادي وثانوي", "grade": "السابعة أساسي", "section": SECTION_NONE,
     "subject": "", "language": "العربية", "creativity": 0.7,
     "method_lesson": "", "method_exam": "", "method_grading": "", "notes": "",
-    "doc_design": "رسمي مؤطر", "grades": ["السابعة أساسي"],
+    "doc_design": "رسمي مؤطر", "grades": ["السابعة أساسي"], "exam_methods": {}, "identity_ok": False,
 }
 
 def lesson_hints(subject, grade, section=None):
@@ -1657,7 +1759,28 @@ SUBJECT_CHOICES = ["— اختر —", "التربية المدنية", "الت�
                    "التكنولوجيا", "الاقتصاد", "التصرف", "التربية التشكيلية", "التربية الموسيقية", "التربية البدنية"]
 
 
-FRENCH_SECONDARY = {"الرياضيات", "الفيزياء", "علوم الحياة والأرض", "التكنولوجيا"}
+FRENCH_SECONDARY = {"الرياضيات", "الفيزياء", "علوم الحياة والأرض", "التكنولوجيا", "الإعلامية", "الاقتصاد", "التصرف"}
+SUBJECT_FR = {
+    "التربية المدنية": "Éducation civique", "التربية الإسلامية": "Éducation islamique", "اللغة العربية": "Arabe",
+    "اللغة الفرنسية": "Français", "اللغة الإنجليزية": "Anglais", "الرياضيات": "Mathématiques",
+    "علوم الحياة والأرض": "Sciences de la vie et de la Terre", "الفيزياء": "Physique", "التاريخ": "Histoire",
+    "الجغرافيا": "Géographie", "الفلسفة": "Philosophie", "الإعلامية": "Informatique", "التكنولوجيا": "Technologie",
+    "الاقتصاد": "Économie", "التصرف": "Gestion", "التربية التشكيلية": "Arts plastiques",
+    "التربية الموسيقية": "Éducation musicale", "التربية البدنية": "Éducation physique",
+}
+SUBJECT_EN = {
+    "اللغة الإنجليزية": "English", "اللغة الفرنسية": "French", "اللغة العربية": "Arabic",
+}
+GRADE_FR = {
+    "السابعة أساسي": "7ème année", "الثامنة أساسي": "8ème année", "التاسعة أساسي": "9ème année",
+    "الأولى ثانوي": "1ère année", "الثانية ثانوي": "2ème année", "الثالثة ثانوي": "3ème année",
+    "البكالوريا": "Baccalauréat",
+}
+SECTION_FR = {
+    "جذع مشترك": "Tronc commun", "آداب": "Lettres", "رياضيات": "Mathématiques",
+    "علوم تجريبية": "Sciences expérimentales", "علوم الإعلامية": "Sciences de l'informatique",
+    "تقنية": "Technique", "اقتصاد وتصرف": "Économie et gestion", "رياضة": "Sport",
+}
 
 
 def suggested_language(subject, grade):
@@ -1692,6 +1815,37 @@ def pick_subject():
         apply_suggested_language()
 
 
+def follow_paper_language(grade=None):
+    st.session_state.pf_language_locked = False
+    apply_suggested_language(grade)
+
+
+def pick_current_grade():
+    grade = st.session_state.get("pf_grade")
+    if grade in GRADES_SECONDARY:
+        st.session_state.prep_grade = grade
+        st.session_state.exam_grade = grade
+    follow_paper_language(grade)
+
+
+def pick_prep_grade():
+    grade = st.session_state.get("prep_grade")
+    if grade in GRADES_SECONDARY:
+        st.session_state.pf_grade = grade
+        st.session_state.exam_grade = grade
+    follow_paper_language(grade)
+
+
+def pick_exam_grade():
+    grade = st.session_state.get("exam_grade")
+    if grade in GRADES_SECONDARY:
+        st.session_state.pf_grade = grade
+        st.session_state.prep_grade = grade
+        if grade not in NO_SECTION_GRADES and st.session_state.get("exam_section") in SECTIONS:
+            st.session_state.pf_section = st.session_state.exam_section
+    follow_paper_language(grade)
+
+
 def prof(k):
     return st.session_state.get(f"pf_{k}", PROFILE_DEFAULTS[k])
 
@@ -1701,6 +1855,58 @@ def grade_label():
     if g in NO_SECTION_GRADES or sec in ("", SECTION_NONE):
         return g
     return f"{g} {sec}"
+
+
+def paper_subject(lang=None):
+    subject = prof("subject") or "........"
+    lang = lang or prof("language")
+    if lang == "الفرنسية":
+        return SUBJECT_FR.get(subject, subject)
+    if lang == "الإنجليزية":
+        return SUBJECT_EN.get(subject, subject)
+    return subject
+
+
+def paper_grade(lang=None):
+    lang = lang or prof("language")
+    label = grade_label()
+    if lang != "الفرنسية":
+        return label
+    g, sec = prof("grade"), prof("section")
+    out = GRADE_FR.get(g, g)
+    if g not in NO_SECTION_GRADES and sec not in ("", SECTION_NONE):
+        out = f"{out} {SECTION_FR.get(sec, sec)}"
+    return out
+
+
+def identity_ready():
+    name = str(prof("name") or "").strip()
+    school = str(prof("school") or "").strip()
+    if not name or not school:
+        return False
+    if st.session_state.get("pf_identity_ok"):
+        return True
+    return school != PROFILE_DEFAULTS["school"]
+
+
+def save_identity(name, school):
+    name = (name or "").strip()
+    school = (school or "").strip()
+    if not name or not school:
+        return False
+    st.session_state.pf_name = name
+    st.session_state.pf_school = school
+    st.session_state.pf_identity_ok = True
+    email = (st.session_state.get("user") or {}).get("email")
+    if email:
+        save_profile(email, {k: st.session_state.get(f"pf_{k}", PROFILE_DEFAULTS[k]) for k in PROFILE_DEFAULTS})
+    return True
+
+
+def paper_language_for(grade=None):
+    if st.session_state.get("pf_language_locked"):
+        return prof("language")
+    return suggested_language(prof("subject"), grade or prof("grade"))
 
 
 def init_profile_state():
@@ -1714,6 +1920,11 @@ def init_profile_state():
             v = u["display"] if u["email"] else ""
         if k == "grades" and not isinstance(v, list):
             v = [saved.get("grade") or PROFILE_DEFAULTS["grade"]]
+        if k == "exam_methods" and not isinstance(v, dict):
+            v = {}
+        if k == "identity_ok":
+            v = bool(v) or bool(str(saved.get("name") or "").strip() and str(saved.get("school") or "").strip()
+                                and str(saved.get("school") or "").strip() != PROFILE_DEFAULTS["school"])
         st.session_state.setdefault(f"pf_{k}", v)
     if not st.session_state.get("pf_grades"):
         st.session_state.pf_grades = [st.session_state.get("pf_grade") or PROFILE_DEFAULTS["grade"]]
@@ -1723,7 +1934,7 @@ def init_profile_state():
 def doc_meta():
     return {
         "school": prof("school"), "teacher": prof("name") or st.session_state.user["display"],
-        "subject": prof("subject") or "........", "grade": grade_label(),
+        "subject": paper_subject(), "grade": paper_grade(),
     }
 
 
@@ -1734,8 +1945,69 @@ def safe_name(s):
 # =====================================================================
 # الـ prompts (تُبنى من ملف الأستاذ)
 # =====================================================================
+def exam_method_key(subject=None, grade=None, section=None):
+    subject = (subject if subject is not None else prof("subject")) or ""
+    grade = grade or st.session_state.get("exam_grade") or prof("grade")
+    section = section if section is not None else (st.session_state.get("exam_section") or prof("section") or SECTION_NONE)
+    if grade in NO_SECTION_GRADES:
+        section = SECTION_NONE
+    return f"{subject}|{grade}|{section}"
+
+
+def subject_exam_preset(subject):
+    subject = (subject or "").strip()
+    groups = {
+        "الرياضيات والعلوم والفيزياء": {"الرياضيات", "علوم الحياة والأرض", "الفيزياء"},
+        "التاريخ والجغرافيا": {"التاريخ", "الجغرافيا"},
+        "التربية المدنية والإسلامية": {"التربية المدنية", "التربية الإسلامية"},
+        "الفلسفة": {"الفلسفة"},
+        "اللغات (عربية، فرنسية، إنجليزية)": {"اللغة العربية", "اللغة الفرنسية", "اللغة الإنجليزية"},
+        "الاقتصاد والتصرف": {"الاقتصاد", "التصرف"},
+        "الإعلامية والتكنولوجيا": {"الإعلامية", "التكنولوجيا"},
+    }
+    for name, subjects in groups.items():
+        if subject in subjects:
+            return PRESETS[name]["exam"]
+    return ""
+
+
+def current_exam_method():
+    methods = prof("exam_methods")
+    if not isinstance(methods, dict):
+        methods = {}
+    saved = str(methods.get(exam_method_key()) or "").strip()
+    if saved:
+        return saved
+    general = prof("method_exam").strip()
+    if general:
+        return general
+    return subject_exam_preset(prof("subject"))
+
+
+def save_exam_method(text):
+    text = (text or "").strip()
+    if not text:
+        return
+    methods = dict(prof("exam_methods") or {})
+    methods[exam_method_key()] = text
+    st.session_state.pf_exam_methods = methods
+    email = (st.session_state.get("user") or {}).get("email")
+    if email:
+        save_profile(email, {k: st.session_state.get(f"pf_{k}", PROFILE_DEFAULTS[k]) for k in PROFILE_DEFAULTS})
+
+
+def summarize_exam_method(draft):
+    lines = ["طريقة هذا الفرض، للمراجعة قبل الحفظ:"]
+    for part in draft.get("parts") or []:
+        questions = part.get("questions") or []
+        total = round(sum(float(q.get("points") or 0) for q in questions), 2)
+        lines.append(f"- {part.get('title') or 'جزء'}: {len(questions)} أسئلة، {total:g} نقطة.")
+    lines.append("أحافظ على هذا الترتيب وتوزيع النقاط، وأكتب سلّم الإصلاح عنصراً بعنصر.")
+    return "\n".join(lines)
+
+
 def method_text(kind):
-    method = prof(f"method_{kind}").strip()
+    method = current_exam_method() if kind == "exam" else prof(f"method_{kind}").strip()
     notes = prof("notes").strip()
     out = method or "لم يحدد الأستاذ طريقة بعد: اقترح هيكلاً بسيطاً مناسباً لمادته وأخبره به ليعدّله."
     if notes:
@@ -1745,7 +2017,7 @@ def method_text(kind):
 
 def lesson_system():
     draft = st.session_state.get("draft_lesson")
-    return f"""أنت مساعد تربوي يعمل مع أستاذ(ة) {prof('name') or 'الأستاذ'} في مادة {prof('subject') or '(غير محددة)'} لمستوى {grade_label()} (المنهج التونسي). لغة المحتوى: {prof('language')}.
+    return f"""أنت مساعد تربوي يعمل مع أستاذ(ة) {prof('name') or 'الأستاذ'} في مادة {prof('subject') or '(غير محددة)'} لمستوى {grade_label()} (المنهج التونسي). لغة المحتوى: {prof('language')}. اكتب الجذاذة كاملة بهذه اللغة فقط، ولا تخلط لغة أخرى.
 
 طريقة الأستاذ في التحضير:
 {method_text('lesson')}
@@ -1769,7 +2041,7 @@ def lesson_system():
 
 def exam_system(exam_title, total):
     draft = st.session_state.get("draft_exam")
-    return f"""أنت مساعد تربوي يعمل مع أستاذ(ة) {prof('name') or 'الأستاذ'} (مادة {prof('subject') or '(غير محددة)'}، مستوى {grade_label()}، المنهج التونسي) لبناء «{exam_title}» بلغة {prof('language')}.
+    return f"""أنت مساعد تربوي يعمل مع أستاذ(ة) {prof('name') or 'الأستاذ'} (مادة {prof('subject') or '(غير محددة)'}، مستوى {grade_label()}، المنهج التونسي) لبناء «{exam_title}» بلغة {prof('language')}. اكتب الفرض وسلّم الإصلاح كاملين بهذه اللغة فقط، ولا تخلط لغة أخرى.
 
 طريقة الأستاذ في الامتحانات:
 {method_text('exam')}
@@ -1778,7 +2050,7 @@ def exam_system(exam_title, total):
 
 القواعد:
 1. إن لم يحدد الأستاذ بعد مواضيع الامتحان أو مصدر الأسئلة (درس، صورة، موضوع)، فاسأله في reply وأعد draft = null. لا تخترع أسئلة عامة لا علاقة بدروسه.
-2. إن حدد المواضيع ولم يحدد الأجزاء، فابنِ مسودة أولى بهيكل مناسب لمادته، وأخبره في reply بما اخترت ليعدّله.
+2. إن حدد المواضيع، فابنِ الفرض كاملاً ومعه سلّم إصلاح كل سؤال. إن لم يحدد الأجزاء، استعمل طريقة الأستاذ المحفوظة أو هيكلاً مناسباً لمادته، وأخبره في reply بما اخترت ليعدّله. ورقة التلميذ بلا أجوبة. لا تنسخ أسئلة فرض سابق إن ظهرت في المصدر: المصدر إمّا درس الفرض أو طريقة الأستاذ.
 3. مجموع نقاط كل الأسئلة = {total:g} بالضبط (من إعدادات الفرض)، والنقاط من مضاعفات 0.25.
 4. لكل سؤال: text (نص السؤال فقط، بلا ترقيم ولا نقاط)، points، level (معرفة/تطبيق/تحليل)، objective (الهدف التعلمي)، lines (عدد أسطر مساحة الإجابة من 0 إلى 12، متناسب مع النقاط وطول الجواب المتوقع، و0 للاختيار من متعدد). title في المسودة هو عنوان موضوع الفرض.
    answer هو سلّم إصلاح يكتبه أستاذ تونسي للتصحيح، لا ملخصاً عاماً:
@@ -1804,7 +2076,7 @@ def exam_system(exam_title, total):
 # =====================================================================
 GREETINGS = {
     "lesson": "المسودة بين يديك. اطلب تعديلاً إن شئت: أضف، احذف، غيّر، اختصر. القرار يبقى لك.",
-    "exam": "أهلاً بك. أخبرني بمواضيع الفرض، أو صوّر صفحات الدرس. أحدد معك الأجزاء والنقاط، ويخرج الفرض مع سلّم إصلاح جاهز للتصحيح.",
+    "exam": "الفرض وسلّمه بين يديك. اطلب تعديلاً إن شئت: سؤال، نقاط، أو عنصر في الإصلاح. القرار يبقى لك.",
 }
 
 
@@ -1817,6 +2089,9 @@ def reset_chat(kind):
     if kind == "lesson":
         st.session_state._lesson_resume_done = True
         st.session_state.pop("_lesson_resumed_title", None)
+    if kind == "exam":
+        st.session_state._exam_resume_done = True
+        st.session_state.pop("_exam_resumed_title", None)
 
 
 def load_chat(chat_id, kind):
@@ -1909,7 +2184,7 @@ def run_turn(kind, text, raw_files, system_fn, turn_cls, temperature):
         st.session_state[f"ver_{kind}"] = st.session_state.get(f"ver_{kind}", 0) + 1
         st.session_state.pop("exam_b", None)
         save_draft(chat_id, kind, data)
-        if kind == "lesson" and data.get("title"):
+        if kind in ("lesson", "exam") and data.get("title"):
             conn = db()
             conn.execute("UPDATE chats SET title=? WHERE id=?", (str(data["title"]).strip()[:35], chat_id))
             conn.commit()
@@ -2073,15 +2348,9 @@ def preview_lesson(lang, attach):
             st.markdown(b["content"])
     set_accent(accent_for("lesson"))
     data = create_lesson_doc(d, lang, doc_meta(), chat_images("lesson") if attach else None).getvalue()
-    _dw, _dp = st.columns(2)
-    _dw.download_button("⬇️ تحميل Word", data, f"Jadhatha_{safe_name(prof('subject'))}_{safe_name(grade_label())}.docx",
-                        DOCX_MIME, type="primary", use_container_width=True)
-    _lpdf = docx_to_pdf(data)
-    if _lpdf:
-        _dp.download_button("📕 تحميل PDF", _lpdf, f"Jadhatha_{safe_name(prof('subject'))}_{safe_name(grade_label())}.pdf",
-                            "application/pdf", use_container_width=True)
-    else:
-        _dp.button("📕 تحميل PDF", disabled=True, use_container_width=True, key="pdf_na", help="يتوفر عند تفعيل ملف packages.txt على الخادم. يمكنك حفظ ملف Word كـ PDF من Word.")
+    st.caption("اختر الصيغة: Word للتعديل الحر، وPDF للطباعة كما راجعت الورقة.")
+    download_pair(data, f"Jadhatha_{safe_name(prof('subject'))}_{safe_name(grade_label())}", "lesson",
+                  "⬇️ جذاذة Word", "📕 جذاذة PDF", primary=True)
 
     # ---- عرض الدرس على الشاشة ----
     import hashlib
@@ -2152,9 +2421,14 @@ def preview_lesson(lang, attach):
 def preview_exam(lang, meta, target, attach):
     d = st.session_state.get("draft_exam")
     if not d:
-        st.info("📝 ستظهر هنا مسودة الامتحان بعد أن تحدد مواضيعه.")
+        st.markdown(
+            """<div class="empty-desk">
+            <strong>الورقتان تظهران هنا</strong>
+            <p>اختر الدروس ثم اضغط ابنِ الفرض. بعدها تراجع ورقة التلميذ وورقة الإصلاح قبل الطباعة.</p>
+            </div>""",
+            unsafe_allow_html=True,
+        )
         return
-    st.caption("✨ المسودة جاهزة: عدّلها بالكلام كما تشاء قبل التحميل.")
     L = LABELS[lang]
     chat_id = st.session_state["chat_id_exam"]
     ver = st.session_state.get("ver_exam", 0)
@@ -2171,8 +2445,10 @@ def preview_exam(lang, meta, target, attach):
     else:
         st.success(f"✅ المجموع {tot:g}")
 
-    t_prev, t_edit, t_key, t_spec = st.tabs(["👁️ ورقة التلميذ", "✏️ تعديل مباشر", "🔑 سلّم الإصلاح", "📊 جدول المواصفات"])
+    t_prev, t_key, t_edit, t_spec = st.tabs(["ورقة التلميذ", "ورقة الإصلاح", "عدّل الورقة", "جدول المواصفات"])
     with t_prev:
+        st.markdown('<div class="paper-card"><div class="paper-kicker">ورقة التلميذ · بلا أجوبة</div><p>راجع الأسئلة والنقاط. الأجوبة ليست هنا.</p></div>', unsafe_allow_html=True)
+        st.caption(f"{meta.get('school', '')} · {meta.get('teacher', '')} · {meta.get('subject', '')} · {meta.get('grade', '')}")
         if d.get("title"):
             st.markdown(f"### {d['title']}")
         n = 0
@@ -2186,7 +2462,7 @@ def preview_exam(lang, meta, target, attach):
                 if png:
                     st.image(png, width=380)
     with t_edit:
-        st.caption("عدّل السؤال أو نقاطه أو سلّم إصلاحه. لتغيير عدد الأسئلة أو الأجزاء اكتب ذلك في المحادثة.")
+        st.caption("عدّل السؤال أو نقاطه أو سلّم إصلاحه. الورقتان تتغيران معاً، والمجموع يبقى ظاهراً.")
         rows = [{"الجزء": pt, "السؤال": q["text"], "النقاط": float(q["points"]), "المستوى": q["level"],
                  "سلّم الإصلاح": q.get("answer") or ""} for pt, q in all_questions(d)]
         edited = st.data_editor(
@@ -2218,7 +2494,9 @@ def preview_exam(lang, meta, target, attach):
             st.session_state.pop("exam_b", None)
             st.rerun()
     with t_key:
-        st.caption("سلّم الإصلاح كما يُطبع للأستاذ: كل عنصر بنقاطه. ما تعدّله في «تعديل مباشر» يظهر هنا وفي ملف Word.")
+        st.markdown('<div class="paper-card teacher"><div class="paper-kicker">ورقة الإصلاح · للأستاذ فقط</div><p>كل سؤال بنقاطه، وكل عنصر في الإصلاح بنقاطه. لا تُعطى للتلاميذ.</p></div>', unsafe_allow_html=True)
+        st.caption(f"{meta.get('school', '')} · {meta.get('teacher', '')} · {meta.get('subject', '')} · {meta.get('grade', '')}")
+        st.caption("كل سؤال بنقاطه، وكل عنصر في الإصلاح بنقاطه. هذه الورقة لا تُعطى للتلاميذ.")
         n = 0
         for part in d["parts"]:
             ptot = round(sum(q["points"] for q in part["questions"]), 2)
@@ -2237,36 +2515,36 @@ def preview_exam(lang, meta, target, attach):
 
     imgs = chat_images("exam") if attach else None
     base = f"{safe_name(prof('subject'))}_{safe_name(grade_label())}"
-    c1, c2 = st.columns(2)
     set_accent(accent_for("exam"))
-    c1.download_button("⬇️ ورقة التلميذ للطباعة", create_exam_doc(d, lang, meta, imgs).getvalue(), f"Examen_{base}.docx",
-                       DOCX_MIME, type="primary", use_container_width=True)
-    c2.download_button("⬇️ سلّم الإصلاح (للأستاذ)", create_answer_key_doc(d, lang, meta).getvalue(), f"Corrige_{base}.docx",
-                       DOCX_MIME, use_container_width=True)
+    st.caption("اختر الصيغة: Word للتعديل الحر، وPDF للطباعة كما راجعت الورقة.")
+    download_pair(create_exam_doc(d, lang, meta, imgs).getvalue(), f"Examen_{base}", "exam_student",
+                  "⬇️ ورقة التلميذ Word", "📕 ورقة التلميذ PDF", primary=True)
+    download_pair(create_answer_key_doc(d, lang, meta).getvalue(), f"Corrige_{base}", "exam_key",
+                  "⬇️ ورقة الإصلاح Word", "📕 ورقة الإصلاح PDF")
 
-    if st.button("🔀 توليد نسخة B (لمنع الغش)", use_container_width=True):
-        if require_credit():
-            with st.spinner("جاري توليد النسخة B..."):
-                try:
-                    b = parse_structured(
-                        [{"role": "system", "content": f"أعد كتابة هذا الامتحان كنسخة B مكافئة في الصعوبة والأهداف والمستويات وعدد الأسئلة ومجموع النقاط ({target:g})، "
-                                                      f"مع تغيير الأرقام والأمثلة والصياغة، وحافظ على نفس الأجزاء. اللغة: {lang}. "
-                                                      f"لكل سؤال اكتب سلّم إصلاح بعناصر، أمام كل عنصر نقاطه، ومجموع العناصر يساوي نقاط السؤال بالضبط."},
-                         {"role": "user", "content": json.dumps(d, ensure_ascii=False)}],
-                        ExamModel, 0.6).model_dump()
-                    if abs(exam_total(b) - target) > 0.01:
-                        rescale_points(b, target)
-                    st.session_state.exam_b = b
-                except Exception as e:
-                    log.exception("version B")
-                    st.error(friendly_error(e))
-    b = st.session_state.get("exam_b")
-    if b:
-        d1, d2 = st.columns(2)
-        d1.download_button("⬇️ الامتحان (نسخة B)", create_exam_doc(b, lang, meta, imgs, " (B)").getvalue(), f"Examen_B_{base}.docx",
-                           DOCX_MIME, use_container_width=True)
-        d2.download_button("⬇️ إصلاح النسخة B", create_answer_key_doc(b, lang, meta).getvalue(), f"Corrige_B_{base}.docx",
-                           DOCX_MIME, use_container_width=True)
+    with st.expander("نسخة ثانية للقسم", expanded=False):
+        if st.button("ابنِ نسخة B", use_container_width=True):
+            if require_credit():
+                with st.spinner("جاري بناء النسخة B..."):
+                    try:
+                        b = parse_structured(
+                            [{"role": "system", "content": f"أعد كتابة هذا الامتحان كنسخة B مكافئة في الصعوبة والأهداف والمستويات وعدد الأسئلة ومجموع النقاط ({target:g})، "
+                                                          f"مع تغيير الأرقام والأمثلة والصياغة، وحافظ على نفس الأجزاء. اللغة: {lang}. "
+                                                          f"لكل سؤال اكتب سلّم إصلاح بعناصر، أمام كل عنصر نقاطه، ومجموع العناصر يساوي نقاط السؤال بالضبط."},
+                             {"role": "user", "content": json.dumps(d, ensure_ascii=False)}],
+                            ExamModel, 0.6).model_dump()
+                        if abs(exam_total(b) - target) > 0.01:
+                            rescale_points(b, target)
+                        st.session_state.exam_b = b
+                    except Exception as e:
+                        log.exception("version B")
+                        st.error(friendly_error(e))
+        b = st.session_state.get("exam_b")
+        if b:
+            download_pair(create_exam_doc(b, lang, meta, imgs, " (B)").getvalue(), f"Examen_B_{base}", "exam_student_b",
+                          "⬇️ ورقة التلميذ B Word", "📕 ورقة التلميذ B PDF")
+            download_pair(create_answer_key_doc(b, lang, meta).getvalue(), f"Corrige_B_{base}", "exam_key_b",
+                          "⬇️ ورقة الإصلاح B Word", "📕 ورقة الإصلاح B PDF")
 
 
 # =====================================================================
@@ -2313,6 +2591,12 @@ st.markdown("""<style>
   background: #fff; border: 1px dashed #d8cbb8; border-radius: 16px; padding: 28px 22px; text-align: center; }
 .empty-desk strong { display: block; color: #1a2744; font-size: 18px; margin-bottom: 6px; }
 .empty-desk p { color: #5c5346 !important; margin: 0; }
+.paper-card {
+  background: #fff; border: 1px solid #eadfce; border-radius: 16px; padding: 16px 16px 8px; margin: 8px 0 12px; }
+.paper-card.teacher {
+  background: #fffaf3; border-right: 4px solid #8E1B2C; }
+.paper-card .paper-kicker { color: #8E1B2C !important; font-weight: 700; font-size: 13px; }
+.paper-card h3 { color: #1a2744 !important; margin: 4px 0 8px; }
 .ready-strip {
   background: #fff; border: 1px solid #eadfce; border-right: 4px solid #8E1B2C;
   border-radius: 14px; padding: 12px 16px; margin: 8px 0 14px; }
@@ -2430,6 +2714,8 @@ section[data-testid="stSidebar"] textarea {
 [data-testid="stMarkdownContainer"] .ready-strip span { color: #5c5346 !important; }
 [data-testid="stMarkdownContainer"] .empty-desk strong { color: #1a2744 !important; }
 [data-testid="stMarkdownContainer"] .empty-desk p { color: #5c5346 !important; }
+[data-testid="stMarkdownContainer"] .paper-card .paper-kicker { color: #8E1B2C !important; }
+[data-testid="stMarkdownContainer"] .paper-card h3 { color: #1a2744 !important; }
 </style>""", unsafe_allow_html=True)
 
 st.html(
@@ -2501,6 +2787,12 @@ if "user" not in st.session_state:
 
 user = st.session_state.user
 init_profile_state()
+if not isinstance(st.session_state.get("pf_exam_methods"), dict):
+    st.session_state.pf_exam_methods = {}
+if "pf_identity_ok" not in st.session_state:
+    st.session_state.pf_identity_ok = bool(str(st.session_state.get("pf_name") or "").strip()
+                                           and str(st.session_state.get("pf_school") or "").strip()
+                                           and str(st.session_state.get("pf_school") or "").strip() != PROFILE_DEFAULTS["school"])
 if not st.session_state.get("_desk_restored"):
     st.session_state._desk_restored = True
     _desk = session_load_desk(st.session_state.get("_tok") or "")
@@ -2516,8 +2808,17 @@ if not st.session_state.get("_desk_restored"):
         st.session_state.pf_section = _desk["section"]
     if _desk.get("language") in ("العربية", "الفرنسية", "الإنجليزية"):
         st.session_state.pf_language = _desk["language"]
-        if _desk["language"] != suggested_language(st.session_state.get("pf_subject", ""), st.session_state.get("pf_grade")):
+        if _desk.get("language_locked"):
             st.session_state.pf_language_locked = True
+        elif _desk["language"] != suggested_language(st.session_state.get("pf_subject", ""), st.session_state.get("pf_grade")):
+            st.session_state.pf_language = suggested_language(st.session_state.get("pf_subject", ""), st.session_state.get("pf_grade"))
+            st.session_state.pf_language_locked = False
+    if str(_desk.get("name") or "").strip():
+        st.session_state.pf_name = str(_desk["name"]).strip()
+    if str(_desk.get("school") or "").strip():
+        st.session_state.pf_school = str(_desk["school"]).strip()
+    if _desk.get("identity_ok"):
+        st.session_state.pf_identity_ok = True
     if _desk.get("prep_grade") in GRADES_SECONDARY:
         st.session_state.prep_grade = _desk["prep_grade"]
     if _desk.get("prep_duration") in ("55 دقيقة", "ساعة", "ساعتان"):
@@ -2529,6 +2830,17 @@ if not st.session_state.get("_desk_restored"):
         st.session_state[f"prep_axis_pick|{_sig}"] = _desk["axis"]
     if _desk.get("axis") and _desk.get("lesson"):
         st.session_state[f"prep_lesson_pick|{_sig}|{_desk['axis']}"] = _desk["lesson"]
+    if _desk.get("exam_grade") in GRADES_SECONDARY:
+        st.session_state.exam_grade = _desk["exam_grade"]
+    if _desk.get("exam_section") in SECTIONS:
+        st.session_state.exam_section = _desk["exam_section"]
+    if _desk.get("exam_type") in ("فرض مراقبة عدد 1", "فرض مراقبة عدد 2", "فرض تأليفي عدد 1", "فرض تأليفي عدد 2",
+                                  "فرض تأليفي عدد 3", "فرض منزلي", "اختبار"):
+        st.session_state.ex_type = _desk["exam_type"]
+    if _desk.get("exam_duration") in ("ساعة واحدة", "ساعتان", "3 ساعات", "4 ساعات"):
+        st.session_state.ex_duration = _desk["exam_duration"]
+    if isinstance(_desk.get("exam_total"), (int, float)) and 1 <= float(_desk["exam_total"]) <= 100:
+        st.session_state.ex_total = float(_desk["exam_total"])
 if st.session_state.pop("_apply_prep_grade", False):
     _pg = st.session_state.get("prep_grade")
     if _pg:
@@ -2536,6 +2848,17 @@ if st.session_state.pop("_apply_prep_grade", False):
         _taught = st.session_state.get("pf_grades")
         if not isinstance(_taught, list) or _pg not in _taught:
             st.session_state.pf_grades = list(_taught or []) + [_pg]
+        apply_suggested_language(_pg)
+if st.session_state.pop("_apply_exam_grade", False):
+    _eg = st.session_state.get("exam_grade")
+    if _eg:
+        st.session_state.pf_grade = _eg
+        _taught = st.session_state.get("pf_grades")
+        if not isinstance(_taught, list) or _eg not in _taught:
+            st.session_state.pf_grades = list(_taught or []) + [_eg]
+        if _eg not in NO_SECTION_GRADES and st.session_state.get("exam_section") in SECTIONS:
+            st.session_state.pf_section = st.session_state.exam_section
+        apply_suggested_language(_eg)
 for _k in ("lesson", "exam"):
     if f"chat_id_{_k}" not in st.session_state:
         reset_chat(_k)
@@ -2549,6 +2872,8 @@ if _rs:
                 log.exception("restore chat")
     if _rs[0]:
         st.session_state._lesson_resume_done = True
+    if _rs[1]:
+        st.session_state._exam_resume_done = True
 if not st.session_state.get("draft_lesson") and not st.session_state.get("_lesson_resume_done"):
     st.session_state._lesson_resume_done = True
     try:
@@ -2560,6 +2885,17 @@ if not st.session_state.get("draft_lesson") and not st.session_state.get("_lesso
                 break
     except Exception:
         log.exception("resume lesson")
+if not st.session_state.get("draft_exam") and not st.session_state.get("_exam_resume_done"):
+    st.session_state._exam_resume_done = True
+    try:
+        for _cid, _title, _time, _typ in get_all_chats(user["owner"]):
+            if _typ == "exam" and load_draft(_cid):
+                load_chat(_cid, "exam")
+                _draft = st.session_state.get("draft_exam") or {}
+                st.session_state._exam_resumed_title = _draft.get("title") or _title
+                break
+    except Exception:
+        log.exception("resume exam")
 _tk = st.session_state.get("_tok")
 if _tk:
     _cur = (st.session_state.get("chat_id_lesson", ""), st.session_state.get("chat_id_exam", ""))
@@ -2611,7 +2947,17 @@ with st.sidebar:
     taught = st.session_state.pf_grades or [st.session_state.pf_grade]
     if st.session_state.pf_grade not in taught:
         st.session_state.pf_grade = taught[0]
-    st.selectbox("مستوى الحصة الحالية", taught, key="pf_grade")
+    st.selectbox("مستوى الحصة الحالية", taught, key="pf_grade", on_change=pick_current_grade)
+    if st.session_state.get("_seen_pf_grade") and st.session_state._seen_pf_grade != st.session_state.pf_grade:
+        st.session_state.prep_grade = st.session_state.pf_grade
+        st.session_state.exam_grade = st.session_state.pf_grade
+        follow_paper_language(st.session_state.pf_grade)
+    st.session_state._seen_pf_grade = st.session_state.pf_grade
+    if st.session_state.pf_grade in GRADES_SECONDARY:
+        if st.session_state.get("prep_grade") != st.session_state.pf_grade:
+            st.session_state.prep_grade = st.session_state.pf_grade
+        if st.session_state.get("exam_grade") != st.session_state.pf_grade:
+            st.session_state.exam_grade = st.session_state.pf_grade
     if st.session_state.pf_grade not in NO_SECTION_GRADES:
         if st.session_state.pf_section not in SECTIONS:
             st.session_state.pf_section = SECTION_NONE
@@ -2667,6 +3013,32 @@ with st.sidebar:
 # =====================================================================
 # التبويبات
 # =====================================================================
+if not prof("subject").strip():
+    st.warning("👈 اختر المادة والمستوى من القائمة الجانبية لنتائج أدق.")
+
+if identity_ready():
+    st.caption(f"على الورقة: {prof('name')} · {prof('school')}")
+    with st.expander("عدّل الاسم أو المعهد", expanded=False):
+        _idn = st.text_input("الاسم واللقب", value=prof("name"), key="identity_name_edit")
+        _ids = st.text_input("المعهد أو المدرسة", value=prof("school"), key="identity_school_edit")
+        if st.button("احفظ التعديل", key="identity_edit_save", use_container_width=True):
+            if save_identity(_idn, _ids):
+                st.rerun()
+            else:
+                st.warning("اكتب الاسم واسم المعهد.")
+else:
+    with st.container(border=True):
+        st.markdown("#### اسمك ومعهدك على الورقة")
+        st.caption("أول مرة فقط. اكتبهما كما تريد ظهورهما على الجذاذة والفرض، بالعربية أو بالفرنسية. بعد ذلك يظهران وحدهما، ويمكنك تعديلهما.")
+        ic1, ic2 = st.columns(2)
+        _idn = ic1.text_input("الاسم واللقب", key="identity_name")
+        _ids = ic2.text_input("المعهد أو المدرسة", key="identity_school", placeholder="مثال: المعهد الثانوي بقرطاج")
+        if st.button("احفظ الاسم والمعهد", type="primary", key="identity_save", use_container_width=True):
+            if save_identity(_idn, _ids):
+                st.rerun()
+            else:
+                st.warning("اكتب الاسم واسم المعهد قبل إخراج الورقة.")
+
 tab_lesson, tab_exam, tab_grader, tab_profile = st.tabs(["📄 جذاذاتي", "📝 فروضي", "🔍 تصحيح الأوراق", "👤 ملفي"])
 st.caption("اختر الدرس، راجع المسودة، ثم اعتمدها. اسمك وطريقتك يظهران على الورقة.")
 
@@ -2729,8 +3101,10 @@ def profile_ui():
         st.caption("يُضاف الوصف إلى خانة «طريقتي» أعلاه لتراجعه وتعدّله قبل الحفظ.")
 
     if st.button("💾 حفظ ملفي", type="primary", key="save_profile"):
+        if str(st.session_state.get("pf_name") or "").strip() and str(st.session_state.get("pf_school") or "").strip():
+            st.session_state.pf_identity_ok = True
         if user["email"]:
-            save_profile(user["email"], {k: st.session_state[f"pf_{k}"] for k in PROFILE_DEFAULTS})
+            save_profile(user["email"], {k: st.session_state.get(f"pf_{k}", PROFILE_DEFAULTS[k]) for k in PROFILE_DEFAULTS})
             st.success("تم حفظ ملفك ✅")
         else:
             st.info("أنت زائر: التعديلات مطبّقة في هذه الجلسة فقط. ادخل ببريدك لحفظ ملفك.")
@@ -2740,8 +3114,6 @@ with tab_profile:
     profile_ui()
 
 LANG = prof("language")
-if not prof("subject").strip():
-    st.warning("👈 اختر المادة والمستوى من القائمة الجانبية لنتائج أدق.")
 
 # ---------- الجذاذة ----------
 def _advance_lesson_pick():
@@ -2807,8 +3179,10 @@ with tab_lesson:
             taught = prof("grades") if isinstance(prof("grades"), list) and prof("grades") else [prof("grade")]
             if st.session_state.get("prep_grade") not in taught:
                 st.session_state.prep_grade = prof("grade") if prof("grade") in taught else taught[0]
+            elif st.session_state.get("prep_grade") != prof("grade") and prof("grade") in taught:
+                st.session_state.prep_grade = prof("grade")
             g1, g2 = st.columns(2)
-            prep_grade = g1.selectbox("مستوى هذه الحصة", taught, index=taught.index(prof("grade")) if prof("grade") in taught else 0, key="prep_grade")
+            prep_grade = g1.selectbox("مستوى هذه الحصة", taught, index=taught.index(prof("grade")) if prof("grade") in taught else 0, key="prep_grade", on_change=pick_prep_grade)
             prep_duration = g2.selectbox("مدة الحصة", ["55 دقيقة", "ساعة", "ساعتان"], key="prep_duration")
             prep_section = SECTION_NONE
             if prep_grade not in NO_SECTION_GRADES:
@@ -2847,8 +3221,11 @@ with tab_lesson:
                                          file_label="اختر صورة أو PDF أو أي ملف")
             prep_note = st.text_input("ملاحظة قصيرة (اختياري)", key="prep_note", placeholder="مثال: ركّز على التمارين")
             _go = "أعد بناء المسودة" if rebuild else "ابنِ المسودة"
+            st.caption(f"لغة هذه الجذاذة: {paper_language_for(prep_grade)}. تتبع المادة والمستوى، ويمكنك تغييرها من القائمة الجانبية.")
             if st.button(_go, type="secondary" if rebuild else "primary", key="prep_go", use_container_width=True):
-                if not prof("subject").strip():
+                if not identity_ready():
+                    st.warning("اكتب اسمك واسم المعهد أعلى الصفحة قبل إخراج الورقة.")
+                elif not prof("subject").strip():
                     st.warning("اختر المادة من القائمة الجانبية أولاً.")
                 elif not str(prep_title or "").strip():
                     st.warning("اختر الدرس أو اكتبه أولاً.")
@@ -2908,26 +3285,204 @@ with tab_lesson:
 
 # ---------- الامتحان ----------
 with tab_exam:
-    c_set, c_chat, c_prev = st.columns([1, 2, 2])
-    with c_set:
-        st.markdown("#### إعدادات الفرض")
-        ex_type = st.selectbox("نوع الفرض", ["فرض مراقبة عدد 1", "فرض مراقبة عدد 2", "فرض تأليفي عدد 1", "فرض تأليفي عدد 2",
-                                              "فرض تأليفي عدد 3", "فرض منزلي", "اختبار"], key="ex_type")
-        ex_custom = st.text_input("عنوان مخصص (اختياري)", key="ex_custom")
-        ex_duration = st.selectbox("المدة", ["ساعة واحدة", "ساعتان", "3 ساعات", "4 ساعات"], index=1, key="ex_duration")
-        ex_date = st.date_input("التاريخ", datetime.now(), key="ex_date").strftime("%d/%m/%Y")
-        ex_total = st.number_input("المجموع", min_value=1.0, max_value=100.0, value=20.0, step=1.0, key="ex_total")
-        exam_attach = st.checkbox("إرفاق صور المحادثة كملحق", key="exam_attach")
+    _subj = prof("subject") or "مادتك"
+    _has_exam = bool(st.session_state.get("draft_exam"))
+    _exam_grade = st.session_state.get("exam_grade") or st.session_state.get("prep_grade") or prof("grade")
+    st.markdown(
+        f"""<div class="desk-hero">
+        <div class="kicker">فرض اليوم · {_subj} · {_exam_grade}</div>
+        <h2>{"راجع فرضك وسلّمه" if _has_exam else "حضّر فرضك"}</h2>
+        <p>{"الورقتان أمامك: ورقة التلميذ وورقة الإصلاح. عدّل ما لا يناسب قسمك، ثم حمّلهما. القرار يبقى لك." if _has_exam else "اختر الدروس ونوع الفرض. تخرج ورقة التلميذ وورقة الإصلاح معاً، وأنت تعدّلهما قبل الطباعة."}</p>
+        </div>""",
+        unsafe_allow_html=True,
+    )
+    if st.session_state.get("_exam_resumed_title") and _has_exam:
+        st.caption(f"عدت إلى آخر فرض: {st.session_state._exam_resumed_title}")
+
+    def _exam_method_box():
+        saved = ""
+        methods = prof("exam_methods")
+        if isinstance(methods, dict):
+            saved = str(methods.get(exam_method_key()) or "").strip()
+        if st.session_state.pop("_exam_method_saved", False):
+            st.success("حُفظت طريقتك لهذه المادة وهذا المستوى.")
+        if saved:
+            st.caption("طريقة محفوظة لهذه المادة وهذا المستوى. الفرض التالي يُبنى عليها.")
+        with st.expander("إن شئت، أبني على فروضك السابقة", expanded=False):
+            st.caption("اختياري. فرضان من نفس المادة والمستوى يكفيان. ارفع ورقة فارغة بلا أسماء تلاميذ. نستخرج طريقتك فقط، ولا ننسخ أسئلة الفرض القديم.")
+            past_cam = st.checkbox("فتح الكاميرا", key="exam_past_cam")
+            past_files = sources_box("exam_past", camera=past_cam, camera_label="صوّر فرضاً سابقاً",
+                                     file_label="اختر صورة أو PDF أو Word")
+            if st.button("افهم طريقتي", key="exam_past_go", use_container_width=True):
+                if not past_files:
+                    st.warning("ارفع فرضاً واحداً على الأقل، أو تابع بهيكل المادة.")
+                else:
+                    with st.spinner("أقرأ طريقة فروضك..."):
+                        try:
+                            res = extract_style(
+                                [f.getvalue() for f in past_files if is_image_name(f.name)],
+                                "امتحان سابق. استخرج الطريقة فقط: ترتيب الأجزاء، أنواع الأسئلة، توزيع النقاط، والصياغة. لا تنسخ الأسئلة",
+                                [t for t in (doc_to_text(f.name, f.getvalue()) for f in past_files if not is_image_name(f.name)) if t],
+                            )
+                            st.session_state.exam_method_draft = res
+                            st.session_state.exam_method_edit = res
+                            st.session_state.exam_method_edit_after = res
+                            st.session_state._shots_exam_past = []
+                        except Exception as e:
+                            log.exception("exam style")
+                            st.error(friendly_error(e))
+            if st.session_state.get("exam_method_draft") and not st.session_state.get("draft_exam"):
+                if "exam_method_edit" not in st.session_state:
+                    st.session_state.exam_method_edit = st.session_state.exam_method_draft
+                st.text_area("هكذا فهمت طريقتك. عدّلها إن شئت، ثم اعتمدها.", key="exam_method_edit", height=140)
+                if st.button("اعتمد هذه الطريقة", type="primary", key="exam_method_save", use_container_width=True):
+                    save_exam_method(st.session_state.get("exam_method_edit"))
+                    st.session_state.pop("exam_method_draft", None)
+                    st.session_state.pop("exam_method_edit", None)
+                    st.session_state._exam_method_saved = True
+                    st.rerun()
+
+    def _exam_form(rebuild=False):
+        with st.container(border=True):
+            st.markdown("#### بيانات الفرض")
+            st.caption("المستوى والدروس والنوع والمدة والمجموع تكفي. الكتاب اختياري، والكتابة اليدوية تبقى متاحة.")
+            taught = prof("grades") if isinstance(prof("grades"), list) and prof("grades") else [prof("grade")]
+            if st.session_state.get("exam_grade") not in taught:
+                st.session_state.exam_grade = prof("grade") if prof("grade") in taught else taught[0]
+            elif st.session_state.get("exam_grade") != prof("grade") and prof("grade") in taught:
+                st.session_state.exam_grade = prof("grade")
+            g1, g2 = st.columns(2)
+            exam_grade = g1.selectbox("مستوى هذا الفرض", taught, key="exam_grade", on_change=pick_exam_grade)
+            exam_section = SECTION_NONE
+            if exam_grade not in NO_SECTION_GRADES:
+                if st.session_state.get("exam_section") not in SECTIONS:
+                    st.session_state.exam_section = st.session_state.get("prep_section") if st.session_state.get("prep_section") in SECTIONS else (prof("section") if prof("section") in SECTIONS else SECTION_NONE)
+                exam_section = g2.selectbox("شعبة هذا الفرض", SECTIONS, key="exam_section")
+            ex_type = st.selectbox("نوع الفرض", ["فرض مراقبة عدد 1", "فرض مراقبة عدد 2", "فرض تأليفي عدد 1", "فرض تأليفي عدد 2",
+                                                  "فرض تأليفي عدد 3", "فرض منزلي", "اختبار"], key="ex_type")
+            d1, d2, d3 = st.columns(3)
+            if st.session_state.get("ex_duration") not in ("ساعة واحدة", "ساعتان", "3 ساعات", "4 ساعات"):
+                st.session_state.ex_duration = "ساعتان"
+            ex_duration = d1.selectbox("المدة", ["ساعة واحدة", "ساعتان", "3 ساعات", "4 ساعات"], key="ex_duration")
+            ex_total = d2.number_input("المجموع", min_value=1.0, max_value=100.0, value=20.0, step=1.0, key="ex_total")
+            ex_date = d3.date_input("التاريخ", datetime.now(), key="ex_date").strftime("%d/%m/%Y")
+            ex_custom = st.text_input("عنوان مخصص (اختياري)", key="ex_custom")
+            hints = lesson_hints(prof("subject"), exam_grade, exam_section)
+            lesson_choices = []
+            if hints:
+                for axis, lessons in hints.items():
+                    for lesson in lessons:
+                        lesson_choices.append(f"{axis} — {lesson}")
+                st.caption("اختر دروس الفرض من البرنامج. يمكنك إضافة موضوع بيدك.")
+            pick_key = f"exam_lessons|{prof('subject')}|{exam_grade}|{exam_section}"
+            if st.session_state.get(pick_key):
+                st.session_state[pick_key] = [x for x in st.session_state[pick_key] if x in lesson_choices]
+            picked = st.multiselect("دروس الفرض", lesson_choices, key=pick_key) if lesson_choices else []
+            extra = st.text_input("موضوع أو درس آخر (اختياري)", key="exam_extra", placeholder="اكتبه إن لم تجده في القائمة")
+            exam_source = st.radio("مصدر الأسئلة", ["أعتمد على الدروس المختارة", "أرفع صفحات من الكتاب أو صورة"],
+                                   horizontal=True, key="exam_source")
+            exam_files = []
+            if exam_source.startswith("أرفع"):
+                exam_cam = st.checkbox("فتح الكاميرا", key="exam_cam")
+                exam_files = sources_box("prep_exam", camera=exam_cam, camera_label="صوّر صفحة الدرس",
+                                         file_label="اختر صورة أو PDF أو أي ملف")
+            _exam_method_box()
+            st.caption(f"لغة هذا الفرض: {paper_language_for(exam_grade)}. تتبع المادة والمستوى، ويمكنك تغييرها من القائمة الجانبية.")
+            _go = "أعد بناء الفرض" if rebuild else "ابنِ الفرض"
+            if st.button(_go, type="secondary" if rebuild else "primary", key="exam_go", use_container_width=True):
+                topics = [p.split(" — ", 1)[-1] for p in picked]
+                if extra.strip():
+                    topics.append(extra.strip())
+                if not identity_ready():
+                    st.warning("اكتب اسمك واسم المعهد أعلى الصفحة قبل إخراج الورقة.")
+                elif not prof("subject").strip():
+                    st.warning("اختر المادة من القائمة الجانبية أولاً.")
+                elif not topics and not exam_files:
+                    st.warning("اختر درساً واحداً على الأقل، أو اكتبه، أو ارفع صفحة.")
+                elif exam_source.startswith("أرفع") and not exam_files:
+                    st.warning("ارفع صفحة واحدة على الأقل، أو اختر الاعتماد على الدروس.")
+                else:
+                    st.session_state._apply_exam_grade = True
+                    _level = exam_grade if exam_grade in NO_SECTION_GRADES or exam_section in ("", SECTION_NONE) else f"{exam_grade} {exam_section}"
+                    title = ex_custom.strip() or ex_type
+                    bits = [
+                        f"ابنِ {title} كاملاً مع سلّم إصلاح كل سؤال.",
+                        f"المستوى: {_level}.",
+                        f"المدة: {ex_duration}.",
+                        f"المجموع: {float(ex_total):g}.",
+                        f"التاريخ: {ex_date}.",
+                    ]
+                    if topics:
+                        bits.append("المواضيع: " + "؛ ".join(topics) + ".")
+                    bits.append("اتبع طريقة الأستاذ إن وُجدت، وإلا هيكل المادة. ورقة التلميذ بلا أجوبة.")
+                    st.session_state["force_turn_exam"] = (" ".join(bits), exam_files)
+                    st.session_state["_shots_prep_exam"] = []
+                    st.session_state.pop("_exam_resumed_title", None)
+                    st.rerun()
+
+    exam_title = (st.session_state.get("ex_custom") or "").strip() or st.session_state.get("ex_type") or "فرض مراقبة عدد 1"
+    exam_duration = st.session_state.get("ex_duration") or "ساعتان"
+    exam_total_now = float(st.session_state.get("ex_total") or 20)
+    exam_date = st.session_state.get("ex_date")
+    if hasattr(exam_date, "strftime"):
+        exam_date = exam_date.strftime("%d/%m/%Y")
+    exam_date = exam_date or datetime.now().strftime("%d/%m/%Y")
+    meta = doc_meta() | {"exam_title": exam_title, "duration": exam_duration, "date": exam_date, "total": exam_total_now}
+
+    if _has_exam:
+        st.markdown(
+            """<div class="ready-strip">
+            <strong>الفرض جاهز للمراجعة.</strong>
+            <span> ورقة التلميذ وورقة الإصلاح خرجتا معاً. بقي التعديل والاعتماد، ثم التحميل.</span>
+            </div>""",
+            unsafe_allow_html=True,
+        )
+        exam_attach = st.checkbox("إرفاق صور الصفحات كملحق", key="exam_attach")
         color_picker_ui("exam")
-    exam_title = ex_custom.strip() or ex_type
-    meta = doc_meta() | {"exam_title": exam_title, "duration": ex_duration, "date": ex_date, "total": float(ex_total)}
-    with c_chat:
-        st.markdown("#### 💬 المحادثة")
-        workshop("exam", "اكتب مواضيع الامتحان، أو اطلب تعديلاً...",
-                 lambda: exam_system(exam_title, float(ex_total)), ExamTurn, min(prof("creativity"), 0.5))
-    with c_prev:
-        st.markdown("#### 📝 المسودة")
-        preview_exam(LANG, meta, float(ex_total), exam_attach)
+        preview_exam(LANG, meta, exam_total_now, exam_attach)
+        _saved_now = ""
+        _methods_now = prof("exam_methods")
+        if isinstance(_methods_now, dict):
+            _saved_now = str(_methods_now.get(exam_method_key()) or "").strip()
+        if _saved_now:
+            st.caption("طريقة محفوظة لهذه المادة وهذا المستوى. الفرض التالي يُبنى عليها.")
+        if st.session_state.pop("_exam_method_saved", False):
+            st.success("حُفظت طريقتك لهذه المادة وهذا المستوى.")
+        if st.button("احفظ طريقة هذا الفرض", key="exam_keep_method", use_container_width=True):
+            summary = summarize_exam_method(st.session_state.draft_exam)
+            st.session_state.exam_method_draft = summary
+            st.session_state.exam_method_edit_after = summary
+            st.rerun()
+        if st.session_state.get("exam_method_draft") and _has_exam:
+            if "exam_method_edit_after" not in st.session_state:
+                st.session_state.exam_method_edit_after = st.session_state.exam_method_draft
+            st.text_area("هذه طريقة هذا الفرض. عدّلها ثم اعتمدها للمستويات القادمة.", key="exam_method_edit_after", height=140)
+            if st.button("اعتمد هذه الطريقة", type="primary", key="exam_method_save_after", use_container_width=True):
+                save_exam_method(st.session_state.get("exam_method_edit_after"))
+                st.session_state.pop("exam_method_draft", None)
+                st.session_state.pop("exam_method_edit_after", None)
+                st.session_state._exam_method_saved = True
+                st.rerun()
+        n1, n2 = st.columns(2)
+        if n1.button("حضّر فرضاً جديداً", type="primary", use_container_width=True, key="next_exam"):
+            reset_chat("exam")
+            st.session_state._exam_resume_done = True
+            st.session_state.pop("_exam_resumed_title", None)
+            st.rerun()
+        n2.caption("تبقى المادة والمستوى. الفرض السابق يبقى في محفوظاتك.")
+        with st.expander("عدّل بالكلام", expanded=False):
+            st.caption("اكتب التعديل كما تقوله لزميل: غيّر سؤالاً، عدّل النقاط، شدّد السلّم.")
+            workshop("exam", "اطلب تعديلاً على الفرض أو سلّمه...",
+                     lambda: exam_system(exam_title, exam_total_now), ExamTurn, min(prof("creativity"), 0.5), handle_forced=False)
+        with st.expander("غيّر الفرض أو أعد البناء", expanded=False):
+            _exam_form(rebuild=True)
+    else:
+        _exam_form(rebuild=False)
+        preview_exam(LANG, meta, exam_total_now, False)
+    _forced_exam = st.session_state.pop("force_turn_exam", None)
+    if _forced_exam:
+        run_turn("exam", _forced_exam[0], _forced_exam[1],
+                 lambda: exam_system(exam_title, exam_total_now), ExamTurn, min(prof("creativity"), 0.5))
 
 # ---------- المصحح ----------
 with tab_grader:
