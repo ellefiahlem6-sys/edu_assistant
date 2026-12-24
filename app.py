@@ -1563,6 +1563,30 @@ def shrink(b, max_side=1800):
         return b
 
 
+def ready_jpeg(b, max_side=1600):
+    """أبقِ JPEG الجاهز إن كان صغيراً ومستقيماً. أعد الضغط فقط عند الحاجة."""
+    try:
+        from PIL import Image, ImageOps
+
+        im = Image.open(io.BytesIO(b))
+        fmt = (im.format or "").upper()
+        transposed = ImageOps.exif_transpose(im)
+        if (
+            fmt in ("JPEG", "JPG")
+            and transposed is im
+            and im.mode == "RGB"
+            and max(im.size) <= max_side
+        ):
+            return b
+        im = transposed.convert("RGB")
+        im.thumbnail((max_side, max_side))
+        out = io.BytesIO()
+        im.save(out, "JPEG", quality=82)
+        return out.getvalue()
+    except Exception:
+        return shrink(coerce_image(b) or b, max_side=max_side)
+
+
 def data_url(b):
     mime = "image/png" if b[:4] == b"\x89PNG" else "image/jpeg"
     return f"data:{mime};base64,{base64.b64encode(b).decode()}"
@@ -2391,12 +2415,12 @@ def phone_shot(key):
           function canvasShot() {{
             return new Promise(function (resolve) {{
               const canvas = document.createElement("canvas");
-              const maxSide = 1800;
+              const maxSide = 1600;
               const scale = Math.min(1, maxSide / Math.max(video.videoWidth, video.videoHeight));
               canvas.width = Math.max(1, Math.round(video.videoWidth * scale));
               canvas.height = Math.max(1, Math.round(video.videoHeight * scale));
               canvas.getContext("2d").drawImage(video, 0, 0, canvas.width, canvas.height);
-              canvas.toBlob(function (blob) {{ resolve(blob); }}, "image/jpeg", 0.9);
+              canvas.toBlob(function (blob) {{ resolve(blob); }}, "image/jpeg", 0.82);
             }});
           }}
           async function stillShot() {{
@@ -2404,10 +2428,19 @@ def phone_shot(key):
             if (track && window.ImageCapture) {{
               try {{
                 const photo = await new ImageCapture(track).takePhoto();
-                if (photo) return photo;
+                if (photo) return await shrinkShot(new File([photo], "page.jpg", {{ type: photo.type || "image/jpeg" }}));
               }} catch (err) {{}}
             }}
             return await canvasShot();
+          }}
+          function showSaving() {{
+            stopStream();
+            if (camBox) camBox.hidden = true;
+            if (openBox) openBox.hidden = false;
+            if (note) {{
+              note.hidden = false;
+              note.textContent = "جاري حفظ الصفحة…";
+            }}
           }}
           async function capture() {{
             if (busy) return;
@@ -2416,13 +2449,14 @@ def phone_shot(key):
               return;
             }}
             busy = true;
+            setStatus("جاري حفظ الصفحة…");
             const blob = await stillShot();
             if (!blob) {{
               busy = false;
               setStatus("تعذر التقاط الصفحة.");
               return;
             }}
-            stopStream();
+            showSaving();
             pushFile(new File([blob], "page.jpg", {{ type: blob.type || "image/jpeg" }}));
           }}
           function openCam() {{
@@ -2462,7 +2496,7 @@ def phone_shot(key):
     if incoming is None:
         return None
     raw = incoming.getvalue()
-    jpg = shrink(coerce_image(raw) or raw)
+    jpg = ready_jpeg(raw)
     st.session_state[f"_cam_seq_{key}"] = seq + 1
     return jpg
 
@@ -2616,7 +2650,7 @@ def capture_sources(key, *, file_label="المعرض — أي صورة أو مل
         for f in uploaded or []:
             data = f.getvalue()
             if is_image_name(f.name) or coerce_image(data):
-                data = shrink(coerce_image(data) or data)
+                data = ready_jpeg(data)
                 f = UpFile(f.name.rsplit(".", 1)[0] + ".jpg", data)
             sid = _digest(data)
             if sid in dismissed:
