@@ -4049,18 +4049,42 @@ with tab_grader:
     _scope = " · ".join(x for x in (prof("subject") or "المادة", grade_label()) if x)
     st.markdown(f'<div class="grade-scope">{_scope}</div>', unsafe_allow_html=True)
     st.caption("طريقة التصحيح تُحفظ لهذه المادة وهذا المستوى" + (" وهذه الشعبة." if prof("grade") not in NO_SECTION_GRADES and prof("section") not in ("", SECTION_NONE) else "."))
-    st.caption("اضغط الخانة للرجوع إليها. الخانة التالية تُفتح بعد اعتماد الحالية.")
+    st.caption("اضغط أي خانة. إن لم تُفتح بعد، يظهر لك ما ينقص.")
     gs1, gs2, gs3 = st.columns(3)
     if gs1.button("1  السلّم", key="grade_step_1", use_container_width=True, type="primary" if _view == 1 else "secondary"):
         st.session_state.grade_view = 1
+        st.session_state.pop("_grade_lock_msg", None)
         st.rerun()
-    if gs2.button("2  طريقتك", key="grade_step_2", use_container_width=True, type="primary" if _view == 2 else "secondary", disabled=not _barem_ready):
-        st.session_state.grade_view = 2
+    if gs2.button("2  طريقتك", key="grade_step_2", use_container_width=True, type="primary" if _view == 2 else "secondary"):
+        if _barem_ready:
+            st.session_state.grade_view = 2
+            st.session_state.pop("_grade_lock_msg", None)
+        else:
+            st.session_state._grade_lock_msg = "اعتمد السلّم أولاً. بعدها تُفتح خانة طريقتك."
         st.rerun()
-    if gs3.button("3  أوراق القسم", key="grade_step_3", use_container_width=True, type="primary" if _view == 3 else "secondary", disabled=not (_barem_ready and _method_ready)):
-        st.session_state.grade_view = 3
+    if gs3.button("3  أوراق القسم", key="grade_step_3", use_container_width=True, type="primary" if _view == 3 else "secondary"):
+        if _barem_ready and _method_ready:
+            st.session_state.grade_view = 3
+            st.session_state.pop("_grade_lock_msg", None)
+        elif not _barem_ready:
+            st.session_state._grade_lock_msg = "اعتمد السلّم أولاً. بعدها تُفتح خانة أوراق القسم."
+        else:
+            st.session_state._grade_lock_msg = "احفظ طريقتك أولاً. بعدها تُفتح خانة أوراق القسم."
         st.rerun()
-    st.markdown('<div class="grade-step-nav-mark"></div>', unsafe_allow_html=True)
+    _lock_msg = st.session_state.get("_grade_lock_msg") or ""
+    _lock_still = (
+        (not _barem_ready and "اعتمد السلّم" in _lock_msg)
+        or (_barem_ready and not _method_ready and "احفظ طريقتك" in _lock_msg)
+    )
+    if _lock_msg and not _lock_still:
+        st.session_state.pop("_grade_lock_msg", None)
+        _lock_msg = ""
+    if _lock_msg:
+        st.info(_lock_msg)
+    st.markdown(
+        f'<div class="grade-step-nav-mark" data-lock2="{0 if _barem_ready else 1}" data-lock3="{0 if (_barem_ready and _method_ready) else 1}"></div>',
+        unsafe_allow_html=True,
+    )
     st.html(
         """<script>
         (function () {
@@ -4081,10 +4105,16 @@ with tab_grader:
                 col.style.setProperty("flex", "1 1 0", "important");
                 col.style.setProperty("width", "auto", "important");
               });
+              const mark = document.querySelector(".grade-step-nav-mark");
+              const lock2 = mark && mark.getAttribute("data-lock2") === "1";
+              const lock3 = mark && mark.getAttribute("data-lock3") === "1";
               block.querySelectorAll("button").forEach(function (btn) {
                 btn.style.setProperty("min-height", "52px", "important");
                 btn.style.setProperty("font-weight", "700", "important");
                 btn.style.setProperty("white-space", "nowrap", "important");
+                const label = (btn.innerText || "").replace(/\\s+/g, " ");
+                const locked = (lock2 && label.indexOf("طريقتك") !== -1) || (lock3 && label.indexOf("أوراق القسم") !== -1);
+                btn.style.setProperty("opacity", locked ? "0.55" : "1", "important");
               });
             });
           }
@@ -4106,6 +4136,7 @@ with tab_grader:
                 if st.button("اعتمد هذا السلّم", type="primary", key="barem_ok_draft", use_container_width=True):
                     st.session_state["_barem_ok"] = _barem_token
                     st.session_state.grade_view = 3 if saved_grading_method() else 2
+                    st.session_state.pop("_grade_lock_msg", None)
                     st.rerun()
                 for i, (_, q) in enumerate(all_questions(draft), 1):
                     st.markdown(f"**{i}.** {q['text']}  \n`{float(q['points']):g} ن`")
@@ -4161,6 +4192,7 @@ with tab_grader:
                         st.session_state["_grade_barem_text"] = str(barem_text or st.session_state.get("_grade_barem_text") or "").strip()
                         st.session_state["_barem_ok"] = _barem_token
                         st.session_state.grade_view = 3 if saved_grading_method() else 2
+                        st.session_state.pop("_grade_lock_msg", None)
                         st.rerun()
                     with st.expander("راجع السلّم كما قُرئ", expanded=True):
                         st.text(barem[:4000])
@@ -4289,12 +4321,14 @@ with tab_grader:
                         st.session_state.pop("_calib_update", None)
                         st.session_state.calib_cam_open = False
                         st.session_state.grade_view = 3
+                        st.session_state.pop("_grade_lock_msg", None)
                         st.success("حُفظت طريقتك لهذه المادة وهذا المستوى" + (" وهذه الشعبة." if prof("grade") not in NO_SECTION_GRADES and prof("section") not in ("", SECTION_NONE) else "."))
                         st.rerun()
                 if _saved_method and st.button("أبقِ الطريقة المحفوظة", key="calib_keep", use_container_width=True):
                     st.session_state.pop("_calib_update", None)
                     st.session_state.calib_cam_open = False
                     st.session_state.grade_view = 3
+                    st.session_state.pop("_grade_lock_msg", None)
                     st.rerun()
         _method_ready = bool(saved_grading_method()) and not st.session_state.get("_calib_update")
 
