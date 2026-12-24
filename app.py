@@ -2940,7 +2940,7 @@ PRIVACY_TEXT = """
 CONTACT_EMAIL = _setting("CONTACT_EMAIL", "")
 ADMIN_EMAIL = _setting("ADMIN_EMAIL", "").strip().lower()
 
-st.set_page_config(page_title="مكتبي البيداغوجي", page_icon="🎓", layout="wide", initial_sidebar_state="auto")
+st.set_page_config(page_title="مكتبي البيداغوجي", page_icon="🎓", layout="wide", initial_sidebar_state="collapsed")
 
 st.markdown("""<style>
 :root { --ink:#1a2744; --paper:#f4efe6; --red:#8E1B2C; --red-d:#6d1220; --gold:#c4a35a; }
@@ -3107,6 +3107,7 @@ label, label p, [data-testid="stWidgetLabel"], [data-testid="stWidgetLabel"] p,
 [data-testid="stMarkdownContainer"] p, [data-testid="stMarkdownContainer"] span {
   color: #1c1917 !important; opacity: 1 !important; }
 @media (max-width: 768px) {
+  [data-testid="stMainBlockContainer"] { padding-bottom: 88px !important; }
   [data-testid="stHorizontalBlock"] { flex-wrap: wrap !important; }
   [data-testid="stHorizontalBlock"] > div { min-width: 100% !important; flex: 1 1 100% !important; }
   [data-testid="stTabs"] button, [data-testid="stTabs"] [role="tab"] {
@@ -3180,22 +3181,22 @@ st.html(
     (function () {
       function phoneWidth() {
         const view = window.visualViewport && window.visualViewport.width;
-        return Math.min(window.innerWidth || 9999, view || 9999, window.screen.width || 9999);
+        return Math.min(window.innerWidth || 9999, view || 9999);
       }
       if (phoneWidth() > 768) return;
       if (sessionStorage.getItem("desk_phone_menu") === "1") return;
       function closeMenu() {
         const side = document.querySelector('[data-testid="stSidebar"]');
         if (!side) return false;
-        if (side.getAttribute("aria-expanded") !== "true") {
+        if (side.getAttribute("data-collapsed") === "true") {
           sessionStorage.setItem("desk_phone_menu", "1");
           return true;
         }
-        const btn = document.querySelector('[data-testid="stSidebarCollapseButton"] button');
+        const btn = document.querySelector('[data-testid="stSidebarCollapseButton"] button')
+          || document.querySelector('button[aria-label="Collapse sidebar"]');
         if (!btn) return false;
         btn.click();
-        sessionStorage.setItem("desk_phone_menu", "1");
-        return true;
+        return false;
       }
       let n = 0;
       const timer = setInterval(function () {
