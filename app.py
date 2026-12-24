@@ -2026,7 +2026,7 @@ def paper_cam_stage(key):
 
 
 def phone_shot(key):
-    """كاميرا داخل الصفحة. تُرجع صورة JPEG أو None."""
+    """على الهاتف تفتح كاميرا الهاتف. على الحاسوب كاميرا داخل الصفحة. تُرجع صورة JPEG أو None."""
     inbox_label = f"cam-inbox-{key}"
     seq = int(st.session_state.get(f"_cam_seq_{key}", 0))
     incoming = st.file_uploader(
@@ -2036,7 +2036,7 @@ def phone_shot(key):
     dom_key = f"{key}_{seq}"
     st.html(
         f"""<div class="phone-shot" id="phone-shot-{dom_key}">
-          <button type="button" class="phone-shot-main" id="phone-shot-rear-{dom_key}">صوّر الصفحة</button>
+          <label class="phone-shot-main" id="phone-shot-rear-{dom_key}">صوّر الصفحة</label>
         </div>
         <div class="paper-cam" id="paper-cam-{dom_key}" hidden>
           <div class="paper-cam-stage">
@@ -2050,6 +2050,7 @@ def phone_shot(key):
               <button type="button" class="paper-cam-shutter" id="paper-cam-shot-{dom_key}" aria-label="التقط الصفحة"></button>
             </div>
           </div>
+          <button type="button" class="paper-cam-retry" id="paper-cam-allow-{dom_key}" hidden>اسمح بالكاميرا</button>
           <p class="paper-cam-status" id="paper-cam-status-{dom_key}">الكاميرا تفتح الآن…</p>
         </div>
         <script>
@@ -2061,6 +2062,7 @@ def phone_shot(key):
           const rearBtn = document.getElementById("phone-shot-rear-" + key);
           const closeBtn = document.getElementById("paper-cam-close-" + key);
           const shotBtn = document.getElementById("paper-cam-shot-" + key);
+          const allowBtn = document.getElementById("paper-cam-allow-" + key);
           const video = document.getElementById("paper-cam-video-" + key);
           const status = document.getElementById("paper-cam-status-" + key);
           if (!rearBtn || !video) return;
@@ -2083,7 +2085,74 @@ def phone_shot(key):
               const text = ((wrap && wrap.textContent) || "") + " " + (n.textContent || "");
               return text.indexOf(inboxLabel) !== -1;
             }});
-            return box ? box.querySelector('input[type="file"]') : null;
+            const inBox = box ? box.querySelector('input[type="file"]') : null;
+            if (inBox) return inBox;
+            return rearBtn ? rearBtn.querySelector('input[type="file"]') : null;
+          }}
+          function phoneDevice() {{
+            const ua = navigator.userAgent || "";
+            if (/Android|iPhone|iPad|iPod/i.test(ua)) return true;
+            return (navigator.maxTouchPoints || 0) > 1 && Math.min(screen.width || 0, screen.height || 0) <= 900;
+          }}
+          function shrinkShot(file) {{
+            const image = (file.type || "").indexOf("image/") === 0 || /\\.(jpe?g|png|webp|heic|heif)$/i.test(file.name || "");
+            if (!image) return Promise.resolve(file);
+            return new Promise(function (resolve) {{
+              const img = new Image();
+              const url = URL.createObjectURL(file);
+              img.onload = function () {{
+                const maxSide = 1600;
+                const scale = Math.min(1, maxSide / Math.max(img.width, img.height));
+                const canvas = document.createElement("canvas");
+                canvas.width = Math.max(1, Math.round(img.width * scale));
+                canvas.height = Math.max(1, Math.round(img.height * scale));
+                canvas.getContext("2d").drawImage(img, 0, 0, canvas.width, canvas.height);
+                canvas.toBlob(function (blob) {{
+                  URL.revokeObjectURL(url);
+                  resolve(blob ? new File([blob], "page.jpg", {{ type: "image/jpeg" }}) : file);
+                }}, "image/jpeg", 0.82);
+              }};
+              img.onerror = function () {{ URL.revokeObjectURL(url); resolve(file); }};
+              img.src = url;
+            }});
+          }}
+          function bindNativeShot(input) {{
+            if (!input || input.dataset.nativeBound === "1") return;
+            input.dataset.nativeBound = "1";
+            input.addEventListener("change", function (ev) {{
+              if (input.dataset.shrinkPass === "1") {{ input.dataset.shrinkPass = ""; return; }}
+              const file = input.files && input.files[0];
+              if (!file) return;
+              ev.stopImmediatePropagation();
+              shrinkShot(file).then(function (ready) {{
+                const dt = new DataTransfer();
+                dt.items.add(ready);
+                input.dataset.shrinkPass = "1";
+                input.files = dt.files;
+                input.dispatchEvent(new Event("change", {{ bubbles: true }}));
+              }}).catch(function () {{
+                input.dataset.shrinkPass = "1";
+                input.dispatchEvent(new Event("change", {{ bubbles: true }}));
+              }});
+            }}, true);
+          }}
+          function placeNativeShot() {{
+            const input = findInbox();
+            if (!input || !rearBtn) return false;
+            rearBtn.appendChild(input);
+            input.setAttribute("accept", "image/*");
+            input.setAttribute("capture", "environment");
+            input.multiple = false;
+            input.style.position = "absolute";
+            input.style.inset = "0";
+            input.style.width = "100%";
+            input.style.height = "100%";
+            input.style.opacity = "0";
+            input.style.display = "block";
+            input.style.zIndex = "5";
+            input.style.cursor = "pointer";
+            bindNativeShot(input);
+            return true;
           }}
           function waitForFrame() {{
             return new Promise(function (resolve) {{
@@ -2110,10 +2179,20 @@ def phone_shot(key):
           function sleep(ms) {{
             return new Promise(function (resolve) {{ setTimeout(resolve, ms); }});
           }}
+          function showAllow(on) {{
+            if (allowBtn) allowBtn.hidden = !on;
+          }}
+          function inAppBrowser() {{
+            const ua = navigator.userAgent || "";
+            return /WhatsApp|FBAN|FBAV|Instagram|Line\\//i.test(ua);
+          }}
           function camErrorText(err) {{
             const name = (err && err.name) || "";
             if (name === "NotAllowedError" || name === "PermissionDeniedError") {{
-              return "اسمح بالكاميرا من إعدادات المتصفح ثم أعد المحاولة.";
+              if (inAppBrowser()) {{
+                return "افتح الرابط في كروم، ثم اسمح بالكاميرا.";
+              }}
+              return "الكاميرا ممنوعة لهذا الموقع. من شريط العنوان افتح إعدادات الموقع، ثم الكاميرا، ثم اسمح. بعدها اضغط «اسمح بالكاميرا».";
             }}
             if (name === "NotReadableError" || name === "AbortError" || name === "TrackStartError") {{
               return "الكاميرا مشغولة الآن. أغلق ثم اضغط «صوّر الصفحة» مرة أخرى.";
@@ -2142,7 +2221,11 @@ def phone_shot(key):
             for (let i = 0; i < tries.length; i++) {{
               try {{
                 return await openStream(tries[i]);
-              }} catch (err) {{ lastErr = err; }}
+              }} catch (err) {{
+                lastErr = err;
+                const name = (err && err.name) || "";
+                if (name === "NotAllowedError" || name === "PermissionDeniedError") throw err;
+              }}
             }}
             throw lastErr || new Error("camera");
           }}
@@ -2195,6 +2278,7 @@ def phone_shot(key):
               setStatus("الكاميرا داخل الصفحة غير متاحة. اسمح بها من إعدادات المتصفح.");
               return;
             }}
+            showAllow(false);
             setStatus("الكاميرا تفتح الآن…");
             try {{
               stream = await openRearStream();
@@ -2230,9 +2314,12 @@ def phone_shot(key):
                   }}
                 }}
               }}
+              showAllow(false);
               setStatus("الكاميرا جاهزة. صوّر الصفحة.");
             }} catch (err) {{
               stopStream();
+              const name = (err && err.name) || "";
+              showAllow(name === "NotAllowedError" || name === "PermissionDeniedError");
               setStatus(camErrorText(err));
             }}
           }}
@@ -2280,10 +2367,29 @@ def phone_shot(key):
           function closeCam() {{
             stopStream();
             busy = false;
+            showAllow(false);
             if (camBox) camBox.hidden = true;
             if (openBox) openBox.hidden = false;
           }}
+          if (phoneDevice()) {{
+            rearBtn.style.position = "relative";
+            if (camBox) camBox.hidden = true;
+            let tries = 0;
+            (function bootNative() {{
+              if (placeNativeShot()) return;
+              tries += 1;
+              if (tries < 30) setTimeout(bootNative, 120);
+            }})();
+            if (window.MutationObserver) {{
+              const watch = new MutationObserver(function () {{
+                if (!rearBtn.querySelector('input[type="file"]')) placeNativeShot();
+              }});
+              watch.observe(document.body, {{ childList: true, subtree: true }});
+            }}
+            return;
+          }}
           rearBtn.addEventListener("click", openCam);
+          allowBtn && allowBtn.addEventListener("click", startCam);
           closeBtn && closeBtn.addEventListener("click", closeCam);
           shotBtn && shotBtn.addEventListener("click", capture);
           video.addEventListener("click", function () {{ if (video.paused) video.play(); }});
@@ -3134,7 +3240,7 @@ def workshop(kind, placeholder, system_fn, turn_cls, temperature, handle_forced=
     _chat_cam = f"chat_{kind}"
     _attach_open = bool(st.session_state.get(f"_shots_{_chat_cam}"))
     with st.expander("📸 صوّر صفحة أو أرفق أي ملف", expanded=_attach_open):
-        st.caption("اضغط «صوّر الصفحة» وضع الورقة داخل الإطار. تحتها صور وملفات.")
+        st.caption("اضغط «صوّر الصفحة» وصوّر الورقة. أو اختر صورة من المعرض.")
         grabbed = capture_sources(_chat_cam, file_label="📁 أو اختر صورة أو ملفاً من الجهاز")
         if st.button("أرفقها وابنِ عليها", key=f"attach_{kind}", type="primary", use_container_width=True):
             if not grabbed:
@@ -3701,7 +3807,8 @@ button[kind="primary"]:hover, [data-testid="stBaseButton-primary"]:hover {
   display: flex; align-items: center; justify-content: center;
   width: 100%; min-height: 64px; border-radius: 16px; font-weight: 800; font-size: 20px;
   cursor: pointer; border: 0; }
-.phone-shot-main { background: #8E1B2C; color: #fff !important; box-shadow: 0 8px 18px rgba(142, 27, 44, .22); }
+.phone-shot-main { position: relative; background: #8E1B2C; color: #fff !important; box-shadow: 0 8px 18px rgba(142, 27, 44, .22); }
+.phone-shot-main input { position: absolute; inset: 0; width: 100%; height: 100%; opacity: 0; cursor: pointer; }
 .phone-shot-front {
   margin-top: 8px; min-height: 52px; background: #fff; color: #1a2744 !important;
   border: 1px solid #e4d9c8; font-size: 16px; }
@@ -4394,7 +4501,7 @@ with tab_lesson:
                                    horizontal=True, key="prep_source")
             prep_files = []
             if prep_source.startswith("أرفع"):
-                st.caption("اضغط «صوّر الصفحة» وضع الورقة داخل الإطار.")
+                st.caption("اضغط «صوّر الصفحة» وصوّر الورقة.")
                 prep_files = capture_sources("prep_lesson", file_label="📁 أو اختر صورة أو PDF أو أي ملف")
             prep_note = st.text_input("ملاحظة قصيرة (اختياري)", key="prep_note", placeholder="مثال: ركّز على التمارين")
             _go = "أعد بناء المسودة" if rebuild else "ابنِ المسودة"
@@ -4489,7 +4596,7 @@ with tab_exam:
         _past_open = bool(st.session_state.get("_shots_exam_past"))
         with st.expander("إن شئت، أبني على فروضك السابقة", expanded=_past_open):
             st.caption("اختياري. فرضان من نفس المادة والمستوى يكفيان. ارفع ورقة فارغة بلا أسماء تلاميذ. نستخرج طريقتك فقط، ولا ننسخ أسئلة الفرض القديم.")
-            st.caption("اضغط «صوّر الصفحة» وضع الورقة داخل الإطار.")
+            st.caption("اضغط «صوّر الصفحة» وصوّر الورقة.")
             past_files = capture_sources("exam_past", file_label="📁 أو اختر صورة أو PDF أو Word")
             if st.button("افهم طريقتي", key="exam_past_go", use_container_width=True):
                 if not past_files:
@@ -4561,7 +4668,7 @@ with tab_exam:
                                    horizontal=True, key="exam_source")
             exam_files = []
             if exam_source.startswith("أرفع"):
-                st.caption("اضغط «صوّر الصفحة» وضع الورقة داخل الإطار.")
+                st.caption("اضغط «صوّر الصفحة» وصوّر الورقة.")
                 exam_files = capture_sources("prep_exam", file_label="📁 أو اختر صورة أو PDF أو أي ملف")
             _exam_method_box()
             st.caption(f"لغة هذا الفرض: {paper_language_for(exam_grade)}. تتبع المادة والمستوى، ويمكنك تغييرها من القائمة الجانبية.")
@@ -4956,7 +5063,7 @@ with tab_grader:
                         st.session_state.calib_cam_open = False
                         st.rerun()
                 st.markdown(f"**{_labels_c[_cc]}**")
-                st.caption("صوّر كل صفحات هذه الورقة، وعليها علاماتك. اضغط «صوّر الصفحة» وضع الورقة داخل الإطار.")
+                st.caption("صوّر كل صفحات هذه الورقة، وعليها علاماتك. اضغط «صوّر الصفحة» وصوّر الورقة.")
                 shot = phone_shot("calib_live")
                 if shot:
                     sid = _digest(shot)
@@ -5177,7 +5284,7 @@ with tab_grader:
             _paper_n = len(_prev) + 1
             st.markdown(
                 f"""<div class="cam-desk"><h3>ورقة التلميذ {_paper_n}</h3>
-                <p>صوّر كل صفحات هذه الورقة. اضغط «صوّر الصفحة» وضع الورقة داخل الإطار. بعد كل صفحة صوّر الصفحة التالية.</p></div>""",
+                <p>صوّر كل صفحات هذه الورقة. اضغط «صوّر الصفحة» وصوّر الورقة. بعد كل صفحة صوّر الصفحة التالية.</p></div>""",
                 unsafe_allow_html=True,
             )
             shot = phone_shot("grade_live")
