@@ -2026,7 +2026,7 @@ def paper_cam_stage(key):
 
 
 def phone_shot(key):
-    """كاميرا داخل الصفحة حتى لا يخرج الهاتف من التطبيق. تُرجع صورة JPEG أو None."""
+    """كاميرا داخل الصفحة. إن منعها الهاتف، يفتح زر التصوير كاميرا الهاتف. تُرجع صورة JPEG أو None."""
     inbox_label = f"cam-inbox-{key}"
     seq = int(st.session_state.get(f"_cam_seq_{key}", 0))
     incoming = st.file_uploader(
@@ -2036,7 +2036,8 @@ def phone_shot(key):
     dom_key = f"{key}_{seq}"
     st.html(
         f"""<div class="phone-shot" id="phone-shot-{dom_key}">
-          <button type="button" class="phone-shot-main" id="phone-shot-rear-{dom_key}">صوّر الصفحة</button>
+          <label class="phone-shot-main" id="phone-shot-rear-{dom_key}">صوّر الصفحة</label>
+          <p class="phone-shot-status" id="phone-shot-note-{dom_key}" hidden></p>
         </div>
         <div class="paper-cam" id="paper-cam-{dom_key}" hidden>
           <div class="paper-cam-stage">
@@ -2060,6 +2061,7 @@ def phone_shot(key):
           const openBox = document.getElementById("phone-shot-" + key);
           const camBox = document.getElementById("paper-cam-" + key);
           const rearBtn = document.getElementById("phone-shot-rear-" + key);
+          const note = document.getElementById("phone-shot-note-" + key);
           const closeBtn = document.getElementById("paper-cam-close-" + key);
           const shotBtn = document.getElementById("paper-cam-shot-" + key);
           const allowBtn = document.getElementById("paper-cam-allow-" + key);
@@ -2136,6 +2138,23 @@ def phone_shot(key):
               }});
             }}, true);
           }}
+          function usePhoneCamera() {{
+            stopStream();
+            showAllow(false);
+            if (camBox) camBox.hidden = true;
+            if (openBox) openBox.hidden = false;
+            if (rearBtn) rearBtn.style.position = "relative";
+            if (note) {{
+              note.hidden = false;
+              note.textContent = "اضغط «صوّر الصفحة» لفتح كاميرا الهاتف.";
+            }}
+            let tries = 0;
+            (function bootNative() {{
+              if (placeNativeShot()) return;
+              tries += 1;
+              if (tries < 30) setTimeout(bootNative, 120);
+            }})();
+          }}
           function placeNativeShot() {{
             const input = findInbox();
             if (!input || !rearBtn) return false;
@@ -2189,10 +2208,7 @@ def phone_shot(key):
           function camErrorText(err) {{
             const name = (err && err.name) || "";
             if (name === "NotAllowedError" || name === "PermissionDeniedError") {{
-              if (inAppBrowser()) {{
-                return "افتح الرابط في كروم، ثم اسمح بالكاميرا.";
-              }}
-              return "الكاميرا ممنوعة لهذا الموقع. من شريط العنوان افتح إعدادات الموقع، ثم الكاميرا، ثم اسمح. بعدها اضغط «اسمح بالكاميرا».";
+              return "اضغط «صوّر الصفحة» لفتح كاميرا الهاتف.";
             }}
             if (name === "NotReadableError" || name === "AbortError" || name === "TrackStartError") {{
               return "الكاميرا مشغولة الآن. أغلق ثم اضغط «صوّر الصفحة» مرة أخرى.";
@@ -2322,7 +2338,11 @@ def phone_shot(key):
             }} catch (err) {{
               stopStream();
               const name = (err && err.name) || "";
-              showAllow(name === "NotAllowedError" || name === "PermissionDeniedError");
+              if (name === "NotAllowedError" || name === "PermissionDeniedError") {{
+                usePhoneCamera();
+                return;
+              }}
+              showAllow(false);
               setStatus(camErrorText(err));
             }}
           }}
@@ -2388,7 +2408,18 @@ def phone_shot(key):
             if (camBox) camBox.hidden = true;
             if (openBox) openBox.hidden = false;
           }}
-          rearBtn.addEventListener("click", openCam);
+          rearBtn.addEventListener("click", function () {{
+            if (rearBtn.querySelector('input[type="file"]')) return;
+            openCam();
+          }});
+          if (phoneDevice() && navigator.permissions && navigator.permissions.query) {{
+            navigator.permissions.query({{ name: "camera" }}).then(function (perm) {{
+              if (perm.state === "denied") usePhoneCamera();
+              perm.onchange = function () {{
+                if (perm.state === "denied") usePhoneCamera();
+              }};
+            }}).catch(function () {{}});
+          }}
           allowBtn && allowBtn.addEventListener("click", startCam);
           closeBtn && closeBtn.addEventListener("click", closeCam);
           shotBtn && shotBtn.addEventListener("click", capture);
