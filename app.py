@@ -2159,7 +2159,21 @@ def gallery_box(inbox_label):
             input.style.cursor = "pointer";
             return input;
           }}
-          place(photos, "image/*");
+          let tries = 0;
+          function boot() {{
+            if (place(photos, "image/*")) return;
+            tries += 1;
+            if (tries < 30) setTimeout(boot, 120);
+          }}
+          boot();
+          if (window.MutationObserver) {{
+            const watch = new MutationObserver(function () {{
+              const inPhotos = photos && photos.querySelector('input[type="file"]');
+              const inFiles = files && files.querySelector('input[type="file"]');
+              if (!inPhotos && !inFiles) place(photos, "image/*");
+            }});
+            watch.observe(document.body, {{ childList: true, subtree: true }});
+          }}
           photos && photos.addEventListener("pointerdown", function () {{ place(photos, "image/*"); }});
           files && files.addEventListener("pointerdown", function () {{
             place(files, ".pdf,.doc,.docx,.txt,.png,.jpg,.jpeg,.webp,image/*");
