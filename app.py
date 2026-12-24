@@ -4197,9 +4197,10 @@ with tab_grader:
                     </div>""",
                     unsafe_allow_html=True,
                 )
-                _labels_c = ["ورقة قوية", "ورقة متوسطة", "ورقة ضعيفة", "ورقة إضافية"]
-                _cn = 4 if st.session_state.get("calib_extra") else 3
+                _labels_c = ["ورقة قوية", "ورقة متوسطة", "ورقة ضعيفة"]
+                _cn = 3
                 st.session_state.calib_n = _cn
+                st.session_state.pop("calib_extra", None)
                 if "calib_cur" not in st.session_state:
                     st.session_state.calib_cur = 0
                 _cc = min(int(st.session_state.calib_cur), _cn - 1)
@@ -4269,19 +4270,13 @@ with tab_grader:
                     with st.spinner("أقرأ علاماتك وملاحظاتك على الأوراق المصححة..."):
                         try:
                             papers = [_calib_pages(k) for k in range(_cn) if _calib_pages(k)]
-                            res = extract_grading_method(papers[:4])
+                            res = extract_grading_method(papers[:3])
                             st.session_state.grading_method_draft = res
                             st.session_state.grading_method_edit = res
                             st.rerun()
                         except Exception as e:
                             log.exception("calib")
                             st.error(friendly_error(e))
-                if ready_n >= 3 and not st.session_state.get("calib_extra"):
-                    if st.button("أضف ورقة رابعة إن أردت", key="calib_extra_btn", use_container_width=True):
-                        st.session_state.calib_extra = True
-                        st.session_state.calib_cur = 3
-                        st.session_state.calib_cam_open = False
-                        st.rerun()
                 if st.session_state.get("grading_method_draft"):
                     if "grading_method_edit" not in st.session_state:
                         st.session_state.grading_method_edit = st.session_state.grading_method_draft
@@ -4329,49 +4324,13 @@ with tab_grader:
     _btn = st.container()
     if _ready_to_grade:
         with st.expander("القسم (اختياري)"):
-            st.caption("اسم القسم وعدد التلاميذ يساعدان جدول النقط. يمكن تركهما فارغين والجدول يمتلئ مع كل ورقة تعتمدها.")
+            st.caption("اسم القسم يظهر على جدول النقط. يمكن تركه فارغاً.")
             st.text_input("اسم القسم (مثال: 7 أساسي 2)", key="class_name")
-            cs1, cs2 = st.columns(2)
-            class_size = int(cs1.number_input("عدد تلاميذ القسم (0 = غير محدد)", min_value=0, max_value=60, step=1, key="class_size"))
-            absent = int(cs2.number_input("عدد الغائبين", min_value=0, max_value=max(class_size, 1), step=1, key="absent_n")) if class_size else 0
-            st.markdown("**قائمة الأسماء (اختيارية)**")
-            rc1, rc2 = st.columns(2)
-            roster_file = norm_files(rc1.file_uploader("ملف القسم (Excel أو CSV)", key="roster_file"), ["xlsx", "xls", "csv"])
-            roster_text = rc2.text_area("أو الصق الأسماء", key="roster_text", height=90)
-            _r = parse_roster(roster_text, roster_file)
-            if _r:
-                st.session_state.roster = _r
-            if st.session_state.get("roster"):
-                st.success(f"عدد التلاميذ في القائمة: {len(st.session_state.roster)}")
-            if _r and not st.session_state.get("class_size"):
-                st.session_state["class_size"] = len(_r)
-            st.text_area(
-                "شروط التصحيح",
-                "وزّع النقطة على عناصر الإجابة. اقبل المعنى الصحيح ولو اختلفت الصياغة. لا تعطِ العلامة كاملة إلا إذا حضرت كل العناصر. النقاط من مضاعفات 0.25.",
-                key="grading_text",
-            )
-    class_size = int(st.session_state.get("class_size", 0) or 0)
-    absent = int(st.session_state.get("absent_n", 0) or 0) if class_size else 0
-    grading_instructions = str(st.session_state.get("grading_text") or "وزّع النقطة على عناصر الإجابة. اقبل المعنى الصحيح ولو اختلفت الصياغة. لا تعطِ العلامة كاملة إلا إذا حضرت كل العناصر. النقاط من مضاعفات 0.25.")
-    _roster = st.session_state.get("roster") or []
-    def apply_roster(d, idx, by_order=None):
-        if not _roster:
-            return d
-        import difflib
-        hit = difflib.get_close_matches(d["student_name"], _roster, n=1, cutoff=0.6)
-        if hit:
-            d["student_name"] = hit[0]
-        return d
+    grading_instructions = "وزّع النقطة على عناصر الإجابة. اقبل المعنى الصحيح ولو اختلفت الصياغة. لا تعطِ العلامة كاملة إلا إذا حضرت كل العناصر. النقاط من مضاعفات 0.25."
 
     _prev = st.session_state.get("grades") or []
-    _done = len(_prev) + absent
-    _left = max(class_size - _done, 0) if class_size else None
     with _top:
-        if class_size:
-            st.progress(min(_done / class_size, 1.0), text=f"اعتُمدت {len(_prev)} من {class_size}" + (f" (+{absent} غائب)" if absent else ""))
-            if _left == 0:
-                st.success("اكتمل القسم. حمّل جدول النقط أسفل الصفحة.")
-        elif _prev:
+        if _prev:
             st.caption(f"أوراق معتمدة حتى الآن: {len(_prev)}")
     groups_in = []
     _total_imgs = 0
@@ -4471,15 +4430,14 @@ with tab_grader:
                 unsafe_allow_html=True,
             )
             cam_open = bool(st.session_state.get("grade_cam_open"))
-            _can_shoot = not (class_size and _left == 0)
             c_open, c_close = st.columns(2)
-            if c_open.button("صوّر الصفحة", type="primary", key="grade_cam_open_btn", use_container_width=True, disabled=cam_open or not _can_shoot):
+            if c_open.button("صوّر الصفحة", type="primary", key="grade_cam_open_btn", use_container_width=True, disabled=cam_open):
                 st.session_state.grade_cam_open = True
                 st.rerun()
             if c_close.button("أغلق الكاميرا", key="grade_cam_close_btn", use_container_width=True, disabled=not cam_open):
                 st.session_state.grade_cam_open = False
                 st.rerun()
-            if cam_open and _can_shoot:
+            if cam_open:
                 shot = paper_cam_stage("grade_live")
                 if shot:
                     sid = _digest(shot)
@@ -4500,13 +4458,9 @@ with tab_grader:
                         st.session_state["grade_bag"][0] = [x for x in shots_now if x[0] != sid]
                         st.rerun()
             names_store = st.session_state.setdefault("grade_names", {})
-            if _roster:
-                pick = st.selectbox("التلميذ", ["(يُقرأ الاسم من الورقة)"] + _roster, key="stu_name_0")
-                names_store[0] = "" if str(pick).startswith("(") else str(pick)
-            else:
-                if "stu_name_0" not in st.session_state:
-                    st.session_state["stu_name_0"] = names_store.get(0, "")
-                names_store[0] = str(st.text_input("اسم التلميذ (اختياري)", key="stu_name_0")).strip()
+            if "stu_name_0" not in st.session_state:
+                st.session_state["stu_name_0"] = names_store.get(0, "")
+            names_store[0] = str(st.text_input("اسم التلميذ (اختياري)", key="stu_name_0")).strip()
             with st.expander("أو اختر صفحات هذه الورقة من المعرض"):
                 uploaded_now = st.file_uploader(
                     "صفحات ورقة التلميذ",
@@ -4692,8 +4646,6 @@ with tab_grader:
                         d_["max_score"] = round(sum(q_["max_score"] for q_ in _qs), 2)
                     if nm:
                         d_["student_name"] = nm
-                    else:
-                        d_ = apply_roster(d_, i)
                     d_["student_name"] = _plain_text(d_.get("student_name")) or label
                     d_["comment"] = _plain_text(d_.get("comment"))
                     for q_ in d_.get("questions") or []:
@@ -4754,30 +4706,19 @@ with tab_grader:
                 st.error("تعذّر الحفظ. أعد المحاولة.")
         def _new_class():
             st.session_state.grades = []
-            st.session_state.absent_n = 0
             st.session_state.pop("_grade_pending", None)
             st.session_state.grade_bag = {}
             st.session_state.grade_files = {}
             st.session_state.grade_names = {}
         st.button("قسم جديد", key="new_class", on_click=_new_class)
-        complete = (len(results) + absent >= class_size) if class_size else bool(results)
         scores20 = [r["score"] / r["max_score"] * 20 for r in results if r["max_score"]]
-        if scores20 and (complete or len(results) >= 2):
+        if scores20:
             m1, m2, m3 = st.columns(3)
             m1.metric("معدل القسم /20", f"{sum(scores20) / len(scores20):.2f}")
             m2.metric("أعلى علامة /20", f"{max(scores20):.2f}")
             m3.metric("أدنى علامة /20", f"{min(scores20):.2f}")
 
-        by_name = {r["student_name"]: r for r in results}
-        order = list(_roster) + [n for n in by_name if n not in _roster]
-        rows_p = []
-        for n in order:
-            r = by_name.get(n)
-            rows_p.append({"name": n, "score": r["score"] if r else None, "max": r["max_score"] if r else 0,
-                           "comment": r["comment"] if r else ""})
-        if not rows_p:
-            rows_p = [{"name": r["student_name"], "score": r["score"], "max": r["max_score"], "comment": r.get("comment") or ""} for r in results]
-        color_picker_ui("grades")
+        rows_p = [{"name": r["student_name"], "score": r["score"], "max": r["max_score"], "comment": r.get("comment") or ""} for r in results]
         _word = create_grades_doc(rows_p, prof("language"), doc_meta(), st.session_state.get("class_name", ""),
                                   datetime.now().strftime("%d/%m/%Y")).getvalue()
         sc1, sc2, sc3 = st.columns(3)
@@ -4793,20 +4734,6 @@ with tab_grader:
                        "العلامة": r["score"] if r["score"] is not None else "", "من": r["max"] or ""}
                       for i, r in enumerate(rows_p, 1)]).to_excel(xb3, index=False, sheet_name="النقط")
         sc3.download_button("تحميل Excel", xb3.getvalue(), f"Notes_{safe_name(prof('subject'))}.xlsx", XLSX_MIME, use_container_width=True)
-        if class_size and not complete:
-            st.caption(f"الجدول يتحدّث بعد كل ورقة. بقي {max(class_size - len(results) - absent, 0)}.")
-
-        if complete:
-            st.text_input("عنوان الامتحان (يظهر في التقرير)", key="exam_title_g", placeholder="مثال: فرض مراقبة عدد 1")
-            _rep = create_class_report_doc(results, prof("language"), doc_meta(), st.session_state.get("class_name", ""),
-                                           st.session_state.get("exam_title_g", ""), datetime.now().strftime("%d/%m/%Y")).getvalue()
-            rc1_, rc2_ = st.columns(2)
-            rc1_.download_button("تقرير القسم كاملاً (Word)", _rep, f"Rapport_{safe_name(prof('subject'))}.docx",
-                                 DOCX_MIME, use_container_width=True)
-            _pdf = docx_to_pdf(_rep)
-            if _pdf:
-                rc2_.download_button("تقرير القسم كاملاً (PDF)", _pdf, f"Rapport_{safe_name(prof('subject'))}.pdf",
-                                     "application/pdf", use_container_width=True)
 
 if st.session_state.get("_tok"):
     _desk_end = _desk_snapshot()
