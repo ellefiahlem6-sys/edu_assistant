@@ -2107,8 +2107,30 @@ def phone_shot(key):
           function rearLabel(label) {{
             return /back|rear|environment|خلف|arrière|trasera|world/i.test(label || "");
           }}
+          function sleep(ms) {{
+            return new Promise(function (resolve) {{ setTimeout(resolve, ms); }});
+          }}
+          function camErrorText(err) {{
+            const name = (err && err.name) || "";
+            if (name === "NotAllowedError" || name === "PermissionDeniedError") {{
+              return "اسمح بالكاميرا من إعدادات المتصفح ثم أعد المحاولة.";
+            }}
+            if (name === "NotReadableError" || name === "AbortError" || name === "TrackStartError") {{
+              return "الكاميرا مشغولة الآن. أغلق ثم اضغط «صوّر الصفحة» مرة أخرى.";
+            }}
+            return "تعذر فتح الكاميرا. أغلق ثم أعد المحاولة.";
+          }}
           async function openStream(constraints) {{
-            return await navigator.mediaDevices.getUserMedia({{ audio: false, video: constraints }});
+            try {{
+              return await navigator.mediaDevices.getUserMedia({{ audio: false, video: constraints }});
+            }} catch (err) {{
+              const name = (err && err.name) || "";
+              if (name === "NotReadableError" || name === "AbortError" || name === "TrackStartError") {{
+                await sleep(800);
+                return await navigator.mediaDevices.getUserMedia({{ audio: false, video: constraints }});
+              }}
+              throw err;
+            }}
           }}
           async function openRearStream() {{
             const tries = [
@@ -2141,26 +2163,34 @@ def phone_shot(key):
             return await waitForFrame();
           }}
           async function preferRear(current) {{
+            const track = current.getVideoTracks()[0];
+            const settings = (track && track.getSettings && track.getSettings()) || {{}};
+            if (settings.facingMode !== "user") return current;
+            let rear = null;
             try {{
               const devices = await navigator.mediaDevices.enumerateDevices();
               const cams = devices.filter(function (d) {{ return d.kind === "videoinput"; }});
-              const rear = cams.find(function (d) {{ return rearLabel(d.label); }});
-              const track = current.getVideoTracks()[0];
-              const settings = (track && track.getSettings && track.getSettings()) || {{}};
-              if (!rear || !rear.deviceId || settings.deviceId === rear.deviceId || settings.facingMode === "environment") {{
-                return current;
-              }}
-              current.getTracks().forEach(function (t) {{ t.stop(); }});
-              if (video.srcObject === current) video.srcObject = null;
+              rear = cams.find(function (d) {{ return rearLabel(d.label); }});
+            }} catch (err) {{
+              return current;
+            }}
+            if (!rear || !rear.deviceId || settings.deviceId === rear.deviceId) return current;
+            current.getTracks().forEach(function (t) {{ t.stop(); }});
+            if (video.srcObject === current) video.srcObject = null;
+            await sleep(800);
+            try {{
               return await openStream({{ deviceId: {{ exact: rear.deviceId }} }});
             }} catch (err) {{
+              await sleep(800);
               try {{ return await openRearStream(); }} catch (err2) {{
                 try {{ return await openStream(true); }} catch (err3) {{ return null; }}
               }}
             }}
           }}
           async function startCam() {{
+            const hadStream = !!stream;
             stopStream();
+            if (hadStream) await sleep(800);
             if (!navigator.mediaDevices || !navigator.mediaDevices.getUserMedia) {{
               setStatus("الكاميرا داخل الصفحة غير متاحة. اسمح بها من إعدادات المتصفح.");
               return;
@@ -2170,30 +2200,32 @@ def phone_shot(key):
               stream = await openRearStream();
               if (!(await playPreview())) {{
                 stopStream();
+                await sleep(800);
                 stream = await openStream(true);
                 if (!(await playPreview())) {{
                   stopStream();
-                  setStatus("الصورة لم تظهر. اسمح بالكاميرا ثم أعد المحاولة.");
+                  setStatus("الصورة لم تظهر. أغلق ثم أعد المحاولة.");
                   return;
                 }}
               }}
               const switched = await preferRear(stream);
               if (!switched) {{
-                stopStream();
+                await sleep(800);
                 stream = await openStream(true);
                 if (!(await playPreview())) {{
                   stopStream();
-                  setStatus("الصورة لم تظهر. اسمح بالكاميرا ثم أعد المحاولة.");
+                  setStatus("الصورة لم تظهر. أغلق ثم أعد المحاولة.");
                   return;
                 }}
               }} else if (switched !== stream) {{
                 stream = switched;
                 if (!(await playPreview())) {{
                   stopStream();
+                  await sleep(800);
                   stream = await openStream(true);
                   if (!(await playPreview())) {{
                     stopStream();
-                    setStatus("الصورة لم تظهر. اسمح بالكاميرا ثم أعد المحاولة.");
+                    setStatus("الصورة لم تظهر. أغلق ثم أعد المحاولة.");
                     return;
                   }}
                 }}
@@ -2201,7 +2233,7 @@ def phone_shot(key):
               setStatus("الكاميرا جاهزة. صوّر الصفحة.");
             }} catch (err) {{
               stopStream();
-              setStatus("تعذر فتح الكاميرا. اسمح بها من إعدادات المتصفح ثم أعد المحاولة.");
+              setStatus(camErrorText(err));
             }}
           }}
           function pushFile(file) {{
