@@ -2026,7 +2026,7 @@ def paper_cam_stage(key):
 
 
 def phone_shot(key):
-    """على الهاتف تفتح كاميرا الهاتف. على الحاسوب كاميرا داخل الصفحة. تُرجع صورة JPEG أو None."""
+    """كاميرا داخل الصفحة حتى لا يخرج الهاتف من التطبيق. تُرجع صورة JPEG أو None."""
     inbox_label = f"cam-inbox-{key}"
     seq = int(st.session_state.get(f"_cam_seq_{key}", 0))
     incoming = st.file_uploader(
@@ -2036,7 +2036,7 @@ def phone_shot(key):
     dom_key = f"{key}_{seq}"
     st.html(
         f"""<div class="phone-shot" id="phone-shot-{dom_key}">
-          <label class="phone-shot-main" id="phone-shot-rear-{dom_key}">صوّر الصفحة</label>
+          <button type="button" class="phone-shot-main" id="phone-shot-rear-{dom_key}">صوّر الصفحة</button>
         </div>
         <div class="paper-cam" id="paper-cam-{dom_key}" hidden>
           <div class="paper-cam-stage">
@@ -2213,6 +2213,7 @@ def phone_shot(key):
           }}
           async function openRearStream() {{
             const tries = [
+              {{ facingMode: {{ ideal: "environment" }}, width: {{ ideal: 1920 }}, height: {{ ideal: 1080 }} }},
               {{ facingMode: {{ ideal: "environment" }} }},
               {{ facingMode: "environment" }},
               true
@@ -2292,25 +2293,27 @@ def phone_shot(key):
                   return;
                 }}
               }}
-              const switched = await preferRear(stream);
-              if (!switched) {{
-                await sleep(800);
-                stream = await openStream(true);
-                if (!(await playPreview())) {{
-                  stopStream();
-                  setStatus("الصورة لم تظهر. أغلق ثم أعد المحاولة.");
-                  return;
-                }}
-              }} else if (switched !== stream) {{
-                stream = switched;
-                if (!(await playPreview())) {{
-                  stopStream();
+              if (!phoneDevice()) {{
+                const switched = await preferRear(stream);
+                if (!switched) {{
                   await sleep(800);
                   stream = await openStream(true);
                   if (!(await playPreview())) {{
                     stopStream();
                     setStatus("الصورة لم تظهر. أغلق ثم أعد المحاولة.");
                     return;
+                  }}
+                }} else if (switched !== stream) {{
+                  stream = switched;
+                  if (!(await playPreview())) {{
+                    stopStream();
+                    await sleep(800);
+                    stream = await openStream(true);
+                    if (!(await playPreview())) {{
+                      stopStream();
+                      setStatus("الصورة لم تظهر. أغلق ثم أعد المحاولة.");
+                      return;
+                    }}
                   }}
                 }}
               }}
@@ -2335,28 +2338,42 @@ def phone_shot(key):
             input.dispatchEvent(new Event("change", {{ bubbles: true }}));
             setStatus("جاري حفظ الصفحة…");
           }}
-          function capture() {{
+          function canvasShot() {{
+            return new Promise(function (resolve) {{
+              const canvas = document.createElement("canvas");
+              const maxSide = 1800;
+              const scale = Math.min(1, maxSide / Math.max(video.videoWidth, video.videoHeight));
+              canvas.width = Math.max(1, Math.round(video.videoWidth * scale));
+              canvas.height = Math.max(1, Math.round(video.videoHeight * scale));
+              canvas.getContext("2d").drawImage(video, 0, 0, canvas.width, canvas.height);
+              canvas.toBlob(function (blob) {{ resolve(blob); }}, "image/jpeg", 0.9);
+            }});
+          }}
+          async function stillShot() {{
+            const track = stream && stream.getVideoTracks()[0];
+            if (track && window.ImageCapture) {{
+              try {{
+                const photo = await new ImageCapture(track).takePhoto();
+                if (photo) return photo;
+              }} catch (err) {{}}
+            }}
+            return await canvasShot();
+          }}
+          async function capture() {{
             if (busy) return;
             if (!video.videoWidth) {{
               setStatus("انتظر حتى تظهر الصورة بوضوح ثم التقط.");
               return;
             }}
             busy = true;
-            const canvas = document.createElement("canvas");
-            const maxSide = 1600;
-            const scale = Math.min(1, maxSide / Math.max(video.videoWidth, video.videoHeight));
-            canvas.width = Math.max(1, Math.round(video.videoWidth * scale));
-            canvas.height = Math.max(1, Math.round(video.videoHeight * scale));
-            canvas.getContext("2d").drawImage(video, 0, 0, canvas.width, canvas.height);
-            canvas.toBlob(function (blob) {{
-              if (!blob) {{
-                busy = false;
-                setStatus("تعذر التقاط الصفحة.");
-                return;
-              }}
-              stopStream();
-              pushFile(new File([blob], "page.jpg", {{ type: "image/jpeg" }}));
-            }}, "image/jpeg", 0.82);
+            const blob = await stillShot();
+            if (!blob) {{
+              busy = false;
+              setStatus("تعذر التقاط الصفحة.");
+              return;
+            }}
+            stopStream();
+            pushFile(new File([blob], "page.jpg", {{ type: blob.type || "image/jpeg" }}));
           }}
           function openCam() {{
             if (openBox) openBox.hidden = true;
@@ -2370,23 +2387,6 @@ def phone_shot(key):
             showAllow(false);
             if (camBox) camBox.hidden = true;
             if (openBox) openBox.hidden = false;
-          }}
-          if (phoneDevice()) {{
-            rearBtn.style.position = "relative";
-            if (camBox) camBox.hidden = true;
-            let tries = 0;
-            (function bootNative() {{
-              if (placeNativeShot()) return;
-              tries += 1;
-              if (tries < 30) setTimeout(bootNative, 120);
-            }})();
-            if (window.MutationObserver) {{
-              const watch = new MutationObserver(function () {{
-                if (!rearBtn.querySelector('input[type="file"]')) placeNativeShot();
-              }});
-              watch.observe(document.body, {{ childList: true, subtree: true }});
-            }}
-            return;
           }}
           rearBtn.addEventListener("click", openCam);
           allowBtn && allowBtn.addEventListener("click", startCam);
@@ -3240,7 +3240,7 @@ def workshop(kind, placeholder, system_fn, turn_cls, temperature, handle_forced=
     _chat_cam = f"chat_{kind}"
     _attach_open = bool(st.session_state.get(f"_shots_{_chat_cam}"))
     with st.expander("📸 صوّر صفحة أو أرفق أي ملف", expanded=_attach_open):
-        st.caption("اضغط «صوّر الصفحة» وصوّر الورقة. أو اختر صورة من المعرض.")
+        st.caption("اضغط «صوّر الصفحة» وضع الورقة داخل الإطار. تحتها صور وملفات.")
         grabbed = capture_sources(_chat_cam, file_label="📁 أو اختر صورة أو ملفاً من الجهاز")
         if st.button("أرفقها وابنِ عليها", key=f"attach_{kind}", type="primary", use_container_width=True):
             if not grabbed:
@@ -3883,7 +3883,7 @@ label, label p, [data-testid="stWidgetLabel"], [data-testid="stWidgetLabel"] p,
   [data-testid="stTabs"] button, [data-testid="stTabs"] [role="tab"] {
     flex: 1 1 46% !important; min-width: 46% !important; }
   .paper-cam-stage, .paper-cam-stage video, .paper-cam-stage img {
-    min-height: 54vh; height: 54vh; }
+    min-height: 64vh; height: 64vh; }
   .paper-cam-side { min-width: 0; width: 100%; font-size: 13px; }
   .paper-cam .paper-cam-bar .paper-cam-shutter { margin: 0 auto; }
   .grade-step { padding: 8px 4px; }
@@ -4501,7 +4501,7 @@ with tab_lesson:
                                    horizontal=True, key="prep_source")
             prep_files = []
             if prep_source.startswith("أرفع"):
-                st.caption("اضغط «صوّر الصفحة» وصوّر الورقة.")
+                st.caption("اضغط «صوّر الصفحة» وضع الورقة داخل الإطار.")
                 prep_files = capture_sources("prep_lesson", file_label="📁 أو اختر صورة أو PDF أو أي ملف")
             prep_note = st.text_input("ملاحظة قصيرة (اختياري)", key="prep_note", placeholder="مثال: ركّز على التمارين")
             _go = "أعد بناء المسودة" if rebuild else "ابنِ المسودة"
@@ -4596,7 +4596,7 @@ with tab_exam:
         _past_open = bool(st.session_state.get("_shots_exam_past"))
         with st.expander("إن شئت، أبني على فروضك السابقة", expanded=_past_open):
             st.caption("اختياري. فرضان من نفس المادة والمستوى يكفيان. ارفع ورقة فارغة بلا أسماء تلاميذ. نستخرج طريقتك فقط، ولا ننسخ أسئلة الفرض القديم.")
-            st.caption("اضغط «صوّر الصفحة» وصوّر الورقة.")
+            st.caption("اضغط «صوّر الصفحة» وضع الورقة داخل الإطار.")
             past_files = capture_sources("exam_past", file_label="📁 أو اختر صورة أو PDF أو Word")
             if st.button("افهم طريقتي", key="exam_past_go", use_container_width=True):
                 if not past_files:
@@ -4668,7 +4668,7 @@ with tab_exam:
                                    horizontal=True, key="exam_source")
             exam_files = []
             if exam_source.startswith("أرفع"):
-                st.caption("اضغط «صوّر الصفحة» وصوّر الورقة.")
+                st.caption("اضغط «صوّر الصفحة» وضع الورقة داخل الإطار.")
                 exam_files = capture_sources("prep_exam", file_label="📁 أو اختر صورة أو PDF أو أي ملف")
             _exam_method_box()
             st.caption(f"لغة هذا الفرض: {paper_language_for(exam_grade)}. تتبع المادة والمستوى، ويمكنك تغييرها من القائمة الجانبية.")
@@ -5063,7 +5063,7 @@ with tab_grader:
                         st.session_state.calib_cam_open = False
                         st.rerun()
                 st.markdown(f"**{_labels_c[_cc]}**")
-                st.caption("صوّر كل صفحات هذه الورقة، وعليها علاماتك. اضغط «صوّر الصفحة» وصوّر الورقة.")
+                st.caption("صوّر كل صفحات هذه الورقة، وعليها علاماتك. اضغط «صوّر الصفحة» وضع الورقة داخل الإطار.")
                 shot = phone_shot("calib_live")
                 if shot:
                     sid = _digest(shot)
@@ -5284,7 +5284,7 @@ with tab_grader:
             _paper_n = len(_prev) + 1
             st.markdown(
                 f"""<div class="cam-desk"><h3>ورقة التلميذ {_paper_n}</h3>
-                <p>صوّر كل صفحات هذه الورقة. اضغط «صوّر الصفحة» وصوّر الورقة. بعد كل صفحة صوّر الصفحة التالية.</p></div>""",
+                <p>صوّر كل صفحات هذه الورقة. اضغط «صوّر الصفحة» وضع الورقة داخل الإطار. بعد كل صفحة صوّر الصفحة التالية.</p></div>""",
                 unsafe_allow_html=True,
             )
             shot = phone_shot("grade_live")
