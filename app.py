@@ -2056,6 +2056,11 @@ def phone_shot(key):
             <button type="button" class="paper-cam-retake" id="paper-cam-retake-{dom_key}">أعد التصوير</button>
             <button type="button" class="paper-cam-keep" id="paper-cam-keep-{dom_key}">اعتمد الصفحة</button>
           </div>
+          <button type="button" class="paper-cam-retry" id="paper-cam-retry-{dom_key}" hidden>أعد فتح الكاميرا</button>
+          <label class="paper-cam-native" id="paper-cam-native-wrap-{dom_key}" hidden>
+            افتح كاميرا الهاتف
+            <input id="paper-cam-native-input-{dom_key}" type="file" accept="image/*" capture="environment">
+          </label>
           <p class="paper-cam-status" id="paper-cam-status-{dom_key}">الكاميرا تفتح الآن…</p>
         </div>
         <script>
@@ -2079,6 +2084,9 @@ def phone_shot(key):
           const closeBtn = document.getElementById("paper-cam-close-" + key);
           const retakeBtn = document.getElementById("paper-cam-retake-" + key);
           const keepBtn = document.getElementById("paper-cam-keep-" + key);
+          const retryBtn = document.getElementById("paper-cam-retry-" + key);
+          const nativeWrap = document.getElementById("paper-cam-native-wrap-" + key);
+          const nativeInput = document.getElementById("paper-cam-native-input-" + key);
           if (!video || !rearBtn) return;
           if (window.__paperCamStop) window.__paperCamStop();
           let stream = null;
@@ -2131,33 +2139,57 @@ def phone_shot(key):
             input.dispatchEvent(new Event("change", {{ bubbles: true }}));
             setStatus("جاري حفظ الصفحة…");
           }}
+          function hideFallback() {{
+            if (retryBtn) retryBtn.hidden = true;
+            if (nativeWrap) nativeWrap.hidden = true;
+          }}
+          function showFallback(text) {{
+            if (retryBtn) retryBtn.hidden = false;
+            if (nativeWrap) nativeWrap.hidden = false;
+            if (nativeInput) nativeInput.setAttribute("capture", facing === "user" ? "user" : "environment");
+            setStatus(text);
+          }}
           async function waitForFrame() {{
-            await new Promise(function (resolve) {{
-              if (video.videoWidth) return resolve();
-              const done = function () {{ resolve(); }};
-              video.addEventListener("loadedmetadata", done, {{ once: true }});
-              setTimeout(done, 1200);
-            }});
+            const started = Date.now();
+            while (!video.videoWidth && Date.now() - started < 4000) {{
+              await new Promise(function (resolve) {{ setTimeout(resolve, 150); }});
+            }}
             return video.videoWidth > 0;
+          }}
+          async function backCameraId() {{
+            if (!navigator.mediaDevices.enumerateDevices) return "";
+            try {{
+              const devices = await navigator.mediaDevices.enumerateDevices();
+              const cams = devices.filter(function (d) {{ return d.kind === "videoinput"; }});
+              const back = cams.find(function (d) {{ return /back|rear|environment|خلف/i.test(d.label || ""); }});
+              return (back && back.deviceId) || "";
+            }} catch (err) {{
+              return "";
+            }}
           }}
           async function startCam() {{
             stopStream();
             showLive();
+            hideFallback();
+            setStatus("الكاميرا تفتح الآن…");
             video.muted = true;
             video.playsInline = true;
             video.setAttribute("playsinline", "");
             video.setAttribute("webkit-playsinline", "");
             if (flipBtn) flipBtn.textContent = facing === "environment" ? "الأمامية" : "الخلفية";
+            let box = camBox ? camBox.getBoundingClientRect() : {{ width: 0, height: 0 }};
+            for (let wait = 0; wait < 10 && (box.width < 8 || box.height < 8); wait++) {{
+              await new Promise(function (resolve) {{ setTimeout(resolve, 120); }});
+              box = camBox ? camBox.getBoundingClientRect() : box;
+            }}
             if (!navigator.mediaDevices || !navigator.mediaDevices.getUserMedia) {{
-              setStatus("الكاميرا غير متاحة في هذا المتصفح. استعمل المعرض تحت الزر.");
+              showFallback("هذا المتصفح لا يفتح الكاميرا داخل الصفحة. اضغط «افتح كاميرا الهاتف».");
               return;
             }}
-            const mild = facing === "user"
-              ? {{ facingMode: {{ ideal: "user" }}, width: {{ ideal: 1280 }}, height: {{ ideal: 720 }} }}
-              : {{ facingMode: {{ ideal: "environment" }}, width: {{ ideal: 1280 }}, height: {{ ideal: 720 }} }};
             const plain = facing === "user" ? {{ facingMode: "user" }} : {{ facingMode: "environment" }};
-            const tries = [mild, plain, true];
+            const tries = [plain, true];
             let opened = false;
+            let lastErr = "";
             for (let i = 0; i < tries.length; i++) {{
               try {{
                 stream = await navigator.mediaDevices.getUserMedia({{ audio: false, video: tries[i] }});
@@ -2165,24 +2197,41 @@ def phone_shot(key):
                 await video.play();
                 if (!(await waitForFrame())) {{
                   stopStream();
+                  lastErr = "no-frame";
                   continue;
                 }}
                 opened = true;
                 const mode = (stream.getVideoTracks()[0].getSettings() || {{}}).facingMode;
                 if (facing === "environment" && mode === "user" && i < tries.length - 1) {{
-                  stopStream();
-                  opened = false;
-                  continue;
+                  const backId = await backCameraId();
+                  if (backId) {{
+                    stopStream();
+                    stream = await navigator.mediaDevices.getUserMedia({{ audio: false, video: {{ deviceId: {{ exact: backId }} }} }});
+                    video.srcObject = stream;
+                    await video.play();
+                    if (!(await waitForFrame())) {{
+                      stopStream();
+                      opened = false;
+                      continue;
+                    }}
+                  }}
                 }}
-                setStatus(mode === "user"
+                const liveMode = (stream.getVideoTracks()[0].getSettings() || {{}}).facingMode;
+                setStatus(liveMode === "user"
                   ? "الكاميرا الأمامية جاهزة. التقط الصفحة ثم اعتمدها."
                   : "الكاميرا الخلفية جاهزة. التقط الصفحة ثم اعتمدها.");
                 break;
               }} catch (err) {{
+                lastErr = (err && err.name) || "error";
                 stopStream();
               }}
             }}
-            if (!opened) setStatus("تعذر فتح الكاميرا. اسمح بها، أو استعمل المعرض تحت الزر.");
+            if (!opened) {{
+              const denied = lastErr === "NotAllowedError" || lastErr === "PermissionDeniedError";
+              showFallback(denied
+                ? "الكاميرا غير مسموحة. اسمح بها من المتصفح، أو اضغط «افتح كاميرا الهاتف»."
+                : "الصورة لم تظهر. اضغط «أعد فتح الكاميرا» أو «افتح كاميرا الهاتف».");
+            }}
           }}
           function openCam(nextFacing) {{
             facing = nextFacing;
@@ -2239,6 +2288,33 @@ def phone_shot(key):
             startCam();
           }});
           closeBtn && closeBtn.addEventListener("click", closeCam);
+          retryBtn && retryBtn.addEventListener("click", function () {{ startCam(); }});
+          nativeInput && nativeInput.addEventListener("change", function () {{
+            const file = nativeInput.files && nativeInput.files[0];
+            if (!file) return;
+            setStatus("جاري تجهيز الصفحة…");
+            const img = new Image();
+            const url = URL.createObjectURL(file);
+            img.onload = function () {{
+              const maxSide = 1800;
+              const scale = Math.min(1, maxSide / Math.max(img.width, img.height));
+              const canvas = document.createElement("canvas");
+              canvas.width = Math.max(1, Math.round(img.width * scale));
+              canvas.height = Math.max(1, Math.round(img.height * scale));
+              canvas.getContext("2d").drawImage(img, 0, 0, canvas.width, canvas.height);
+              canvas.toBlob(function (out) {{
+                URL.revokeObjectURL(url);
+                blob = out || file;
+                showPreview(URL.createObjectURL(blob));
+              }}, "image/jpeg", 0.86);
+            }};
+            img.onerror = function () {{
+              URL.revokeObjectURL(url);
+              blob = file;
+              pushBlob(file);
+            }};
+            img.src = url;
+          }});
           window.__paperCamStop = stopStream;
           window.addEventListener("pagehide", stopStream);
         }})();
@@ -3499,6 +3575,16 @@ button[kind="primary"]:hover, [data-testid="stBaseButton-primary"]:hover {
 .paper-cam-stage video, .paper-cam-stage img {
   position: relative; z-index: 1; width: 100%; height: min(68vh, 620px);
   object-fit: contain; background: #111; display: block; }
+.paper-cam-stage video[hidden], .paper-cam-stage img[hidden] { display: none !important; }
+.paper-cam-native {
+  display: flex; align-items: center; justify-content: center; position: relative;
+  width: 100%; min-height: 56px; margin-top: 8px; border-radius: 14px;
+  background: #fff; color: #1a2744 !important; font-weight: 800; font-size: 18px; }
+.paper-cam-native[hidden], .paper-cam-retry[hidden] { display: none !important; }
+.paper-cam-native input { position: absolute; inset: 0; width: 100%; height: 100%; opacity: 0; }
+.paper-cam-retry {
+  width: 100%; min-height: 48px; margin-top: 8px; border: 0; border-radius: 12px;
+  background: #334155; color: #fff !important; font-weight: 800; }
 .paper-cam-frame {
   pointer-events: none; z-index: 2; position: absolute; inset: 8% 7%; border: 2px solid rgba(255,255,255,.85);
   border-radius: 10px; }
