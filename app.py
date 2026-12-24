@@ -2040,7 +2040,7 @@ def phone_shot(key):
         </div>
         <div class="paper-cam" id="paper-cam-{dom_key}" hidden>
           <div class="paper-cam-stage">
-            <video id="paper-cam-video-{dom_key}" autoplay playsinline muted></video>
+            <video id="paper-cam-video-{dom_key}" autoplay playsinline muted webkit-playsinline></video>
             <div class="paper-cam-frame"></div>
             <div class="paper-cam-hint">ضع الورقة داخل الإطار</div>
           </div>
@@ -2064,7 +2064,10 @@ def phone_shot(key):
           const video = document.getElementById("paper-cam-video-" + key);
           const status = document.getElementById("paper-cam-status-" + key);
           if (!rearBtn || !video) return;
-          if (window.__paperCamStop) window.__paperCamStop();
+          if (video.srcObject) {{
+            video.srcObject.getTracks().forEach(function (t) {{ t.stop(); }});
+            video.srcObject = null;
+          }}
           let stream = null;
           let busy = false;
           function setStatus(text) {{ if (status) status.textContent = text; }}
@@ -2085,17 +2088,30 @@ def phone_shot(key):
           function waitForFrame() {{
             return new Promise(function (resolve) {{
               if (video.videoWidth) return resolve(true);
-              const done = function () {{ resolve(video.videoWidth > 0); }};
-              video.addEventListener("loadedmetadata", done, {{ once: true }});
-              setTimeout(done, 1600);
+              let finished = false;
+              const check = function () {{
+                if (finished || !video.videoWidth) return;
+                finished = true;
+                resolve(true);
+              }};
+              video.addEventListener("loadedmetadata", check);
+              video.addEventListener("loadeddata", check);
+              video.addEventListener("playing", check);
+              setTimeout(function () {{
+                if (finished) return;
+                finished = true;
+                resolve(video.videoWidth > 0);
+              }}, 4000);
             }});
           }}
           function rearLabel(label) {{
             return /back|rear|environment|خلف|arrière|trasera|world/i.test(label || "");
           }}
+          async function openStream(constraints) {{
+            return await navigator.mediaDevices.getUserMedia({{ audio: false, video: constraints }});
+          }}
           async function openRearStream() {{
             const tries = [
-              {{ facingMode: {{ ideal: "environment" }}, width: {{ ideal: 1920 }}, height: {{ ideal: 1080 }} }},
               {{ facingMode: {{ ideal: "environment" }} }},
               {{ facingMode: "environment" }},
               true
@@ -2103,11 +2119,26 @@ def phone_shot(key):
             let lastErr = null;
             for (let i = 0; i < tries.length; i++) {{
               try {{
-                const next = await navigator.mediaDevices.getUserMedia({{ audio: false, video: tries[i] }});
-                return next;
+                return await openStream(tries[i]);
               }} catch (err) {{ lastErr = err; }}
             }}
             throw lastErr || new Error("camera");
+          }}
+          async function playPreview() {{
+            video.muted = true;
+            video.defaultMuted = true;
+            video.playsInline = true;
+            video.setAttribute("muted", "");
+            video.setAttribute("playsinline", "");
+            video.setAttribute("webkit-playsinline", "");
+            video.setAttribute("autoplay", "");
+            video.hidden = false;
+            video.style.display = "block";
+            video.srcObject = stream;
+            try {{ await video.play(); }} catch (err) {{
+              try {{ await video.play(); }} catch (err2) {{}}
+            }}
+            return await waitForFrame();
           }}
           async function preferRear(current) {{
             try {{
@@ -2119,26 +2150,17 @@ def phone_shot(key):
               if (!rear || !rear.deviceId || settings.deviceId === rear.deviceId || settings.facingMode === "environment") {{
                 return current;
               }}
-              const next = await navigator.mediaDevices.getUserMedia({{
-                audio: false,
-                video: {{ deviceId: {{ exact: rear.deviceId }}, width: {{ ideal: 1920 }}, height: {{ ideal: 1080 }} }}
-              }});
               current.getTracks().forEach(function (t) {{ t.stop(); }});
-              return next;
+              if (video.srcObject === current) video.srcObject = null;
+              return await openStream({{ deviceId: {{ exact: rear.deviceId }} }});
             }} catch (err) {{
-              return current;
+              try {{ return await openRearStream(); }} catch (err2) {{
+                try {{ return await openStream(true); }} catch (err3) {{ return null; }}
+              }}
             }}
           }}
           async function startCam() {{
             stopStream();
-            video.muted = true;
-            video.defaultMuted = true;
-            video.playsInline = true;
-            video.setAttribute("playsinline", "");
-            video.setAttribute("webkit-playsinline", "");
-            video.setAttribute("autoplay", "");
-            video.hidden = false;
-            video.style.display = "block";
             if (!navigator.mediaDevices || !navigator.mediaDevices.getUserMedia) {{
               setStatus("الكاميرا داخل الصفحة غير متاحة. اسمح بها من إعدادات المتصفح.");
               return;
@@ -2146,13 +2168,35 @@ def phone_shot(key):
             setStatus("الكاميرا تفتح الآن…");
             try {{
               stream = await openRearStream();
-              stream = await preferRear(stream);
-              video.srcObject = stream;
-              await video.play();
-              if (!(await waitForFrame())) {{
+              if (!(await playPreview())) {{
                 stopStream();
-                setStatus("الصورة لم تظهر. اسمح بالكاميرا ثم أعد المحاولة.");
-                return;
+                stream = await openStream(true);
+                if (!(await playPreview())) {{
+                  stopStream();
+                  setStatus("الصورة لم تظهر. اسمح بالكاميرا ثم أعد المحاولة.");
+                  return;
+                }}
+              }}
+              const switched = await preferRear(stream);
+              if (!switched) {{
+                stopStream();
+                stream = await openStream(true);
+                if (!(await playPreview())) {{
+                  stopStream();
+                  setStatus("الصورة لم تظهر. اسمح بالكاميرا ثم أعد المحاولة.");
+                  return;
+                }}
+              }} else if (switched !== stream) {{
+                stream = switched;
+                if (!(await playPreview())) {{
+                  stopStream();
+                  stream = await openStream(true);
+                  if (!(await playPreview())) {{
+                    stopStream();
+                    setStatus("الصورة لم تظهر. اسمح بالكاميرا ثم أعد المحاولة.");
+                    return;
+                  }}
+                }}
               }}
               setStatus("الكاميرا جاهزة. صوّر الصفحة.");
             }} catch (err) {{
@@ -2198,6 +2242,7 @@ def phone_shot(key):
           function openCam() {{
             if (openBox) openBox.hidden = true;
             if (camBox) camBox.hidden = false;
+            if (camBox && camBox.scrollIntoView) camBox.scrollIntoView({{ block: "start", inline: "nearest" }});
             startCam();
           }}
           function closeCam() {{
@@ -2209,7 +2254,7 @@ def phone_shot(key):
           rearBtn.addEventListener("click", openCam);
           closeBtn && closeBtn.addEventListener("click", closeCam);
           shotBtn && shotBtn.addEventListener("click", capture);
-          window.__paperCamStop = stopStream;
+          video.addEventListener("click", function () {{ if (video.paused) video.play(); }});
           window.addEventListener("pagehide", stopStream);
         }})();
         </script>""",
@@ -3570,7 +3615,9 @@ button[kind="primary"]:hover, [data-testid="stBaseButton-primary"]:hover {
 .paper-cam-stage video, .paper-cam-stage img {
   position: relative; z-index: 1; width: 100%; height: min(68vh, 620px);
   object-fit: contain; background: #111; display: block; }
-.paper-cam-stage video { transform: none; }
+.paper-cam-stage video {
+  transform: translateZ(0); -webkit-transform: translateZ(0);
+  background: #000; }
 .paper-cam-stage video[hidden], .paper-cam-stage img[hidden] { display: none !important; }
 .paper-cam-native {
   display: flex; align-items: center; justify-content: center; position: relative;
