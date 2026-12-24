@@ -1242,7 +1242,133 @@ def _desk_snapshot():
         "school": prof("school"),
         "identity_ok": bool(st.session_state.get("pf_identity_ok")),
         "language_locked": bool(st.session_state.get("pf_language_locked")),
+        "grading_methods": dict(st.session_state.get("pf_grading_methods") or {}),
+        "grade_view": st.session_state.get("grade_view"),
+        "grade_unlocked": st.session_state.get("_grade_unlocked"),
+        "barem_ok": st.session_state.get("_barem_ok"),
+        "barem_text": st.session_state.get("_grade_barem_text") or st.session_state.get("barem_text") or "",
+        "grade_exam_pick": st.session_state.get("grade_exam_pick"),
+        "exam_files": _pack_named_files(st.session_state.get("_grade_exam_files")),
+        "barem_files": _pack_named_files(st.session_state.get("_grade_barem_files")),
+        "shots": {name: _pack_shot_bag(st.session_state.get(f"_shots_{name}")) for name in _SHOT_KEYS},
+        "calib_bag": _pack_page_bag(st.session_state.get("calib_bag")),
+        "grade_bag": _pack_page_bag(st.session_state.get("grade_bag")),
+        "calib_cur": st.session_state.get("calib_cur"),
+        "class_name": st.session_state.get("class_name") or "",
+        "grade_rows": _json_safe(st.session_state.get("grades") or []),
+        "grade_pending": _pack_pending(st.session_state.get("_grade_pending")),
     }
+
+
+_SHOT_KEYS = ("exam_src", "barem_src", "prep_lesson", "prep_exam", "exam_past", "chat_lesson", "chat_exam")
+
+
+def _pack_named_files(items):
+    packed = []
+    for row in items or []:
+        try:
+            name, data = row[0], row[1]
+        except Exception:
+            continue
+        if data:
+            packed.append([str(name), base64.b64encode(data).decode("ascii")])
+    return packed
+
+
+def _unpack_named_files(items):
+    out = []
+    for row in items or []:
+        try:
+            out.append((str(row[0]), base64.b64decode(str(row[1]).encode("ascii"))))
+        except Exception:
+            continue
+    return out
+
+
+def _pack_shot_bag(bag):
+    packed = []
+    for item in bag or []:
+        try:
+            if len(item) == 3:
+                sid, name, data = item
+            else:
+                sid, data = item
+                name = "صورة.jpg"
+        except Exception:
+            continue
+        if data:
+            packed.append([str(sid), str(name), base64.b64encode(data).decode("ascii")])
+    return packed
+
+
+def _unpack_shot_bag(bag):
+    out = []
+    for row in bag or []:
+        try:
+            out.append((str(row[0]), str(row[1]), base64.b64decode(str(row[2]).encode("ascii"))))
+        except Exception:
+            continue
+    return out
+
+
+def _pack_page_bag(bag):
+    packed = {}
+    for key, slot in (bag or {}).items():
+        rows = []
+        for item in slot or []:
+            try:
+                sid, data = item[0], item[1]
+            except Exception:
+                continue
+            if data:
+                rows.append([str(sid), base64.b64encode(data).decode("ascii")])
+        packed[str(key)] = rows
+    return packed
+
+
+def _unpack_page_bag(bag):
+    out = {}
+    for key, slot in (bag or {}).items():
+        rows = []
+        for row in slot or []:
+            try:
+                rows.append((str(row[0]), base64.b64decode(str(row[1]).encode("ascii"))))
+            except Exception:
+                continue
+        try:
+            out[int(key)] = rows
+        except (TypeError, ValueError):
+            out[key] = rows
+    return out
+
+
+def _pack_pending(pending):
+    if not isinstance(pending, dict):
+        return None
+    pages = []
+    for data in pending.get("pages") or []:
+        if data:
+            pages.append(base64.b64encode(data).decode("ascii"))
+    return {"pages": pages, "result": _json_safe(pending.get("result") or {}), "ver": pending.get("ver") or 0}
+
+
+def _unpack_pending(pending):
+    if not isinstance(pending, dict):
+        return None
+    pages = []
+    for text in pending.get("pages") or []:
+        try:
+            pages.append(base64.b64decode(str(text).encode("ascii")))
+        except Exception:
+            continue
+    return {"pages": pages, "result": pending.get("result") or {}, "ver": pending.get("ver") or 0}
+
+
+def _json_safe(value):
+    try:
+        return json.loads(json.dumps(value, ensure_ascii=False, default=str))
+    except Exception:
+        return None
 
 
 def session_save_desk(tok, data):
@@ -1899,6 +2025,98 @@ def paper_cam_stage(key):
     return jpg
 
 
+def phone_shot(key):
+    """زر واحد يفتح كاميرا الهاتف مباشرة. تُرجع صورة JPEG أو None."""
+    inbox_label = f"cam-inbox-{key}"
+    seq = int(st.session_state.get(f"_cam_seq_{key}", 0))
+    incoming = st.file_uploader(
+        inbox_label, type=["jpg", "jpeg", "png", "webp", "heic", "heif"], key=f"{key}_inbox_{seq}",
+    )
+    _hide_cam_inboxes()
+    dom_key = f"{key}_{seq}"
+    st.html(
+        f"""<div class="phone-shot" id="phone-shot-{dom_key}">
+          <label class="phone-shot-main">
+            <span>صوّر الصفحة</span>
+            <input id="phone-shot-rear-{dom_key}" type="file" accept="image/*" capture="environment">
+          </label>
+          <label class="phone-shot-front">
+            <span>الأمامية</span>
+            <input id="phone-shot-front-{dom_key}" type="file" accept="image/*" capture="user">
+          </label>
+          <p class="phone-shot-status" id="phone-shot-status-{dom_key}">الكاميرا الخلفية تفتح مباشرة. صوّر الصفحة ثم ارجع إلى التطبيق.</p>
+        </div>
+        <script>
+        (function () {{
+          const key = {json.dumps(dom_key)};
+          const inboxLabel = {json.dumps(inbox_label)};
+          const status = document.getElementById("phone-shot-status-" + key);
+          const rear = document.getElementById("phone-shot-rear-" + key);
+          const front = document.getElementById("phone-shot-front-" + key);
+          function setStatus(text) {{ if (status) status.textContent = text; }}
+          function findInbox() {{
+            const boxes = Array.from(document.querySelectorAll('[data-testid="stFileUploader"]'));
+            const box = boxes.find(function (n) {{
+              const wrap = n.closest('[data-testid="stElementContainer"]') || n.parentElement || n;
+              const text = ((wrap && wrap.textContent) || "") + " " + (n.textContent || "");
+              return text.indexOf(inboxLabel) !== -1;
+            }});
+            return box ? box.querySelector('input[type="file"]') : null;
+          }}
+          function pushFile(fileBlob, name) {{
+            const input = findInbox();
+            if (!input) {{
+              setStatus("تعذر إرسال الصورة. أعد المحاولة.");
+              return;
+            }}
+            const file = new File([fileBlob], name || "page.jpg", {{ type: fileBlob.type || "image/jpeg" }});
+            const dt = new DataTransfer();
+            dt.items.add(file);
+            input.files = dt.files;
+            input.dispatchEvent(new Event("change", {{ bubbles: true }}));
+            setStatus("جاري حفظ الصفحة…");
+          }}
+          function shrink(file, done) {{
+            const img = new Image();
+            const url = URL.createObjectURL(file);
+            img.onload = function () {{
+              const maxSide = 1800;
+              const scale = Math.min(1, maxSide / Math.max(img.width, img.height));
+              const canvas = document.createElement("canvas");
+              canvas.width = Math.max(1, Math.round(img.width * scale));
+              canvas.height = Math.max(1, Math.round(img.height * scale));
+              canvas.getContext("2d").drawImage(img, 0, 0, canvas.width, canvas.height);
+              canvas.toBlob(function (out) {{
+                URL.revokeObjectURL(url);
+                done(out || file);
+              }}, "image/jpeg", 0.86);
+            }};
+            img.onerror = function () {{
+              URL.revokeObjectURL(url);
+              done(file);
+            }};
+            img.src = url;
+          }}
+          function onPick(input) {{
+            const file = input && input.files && input.files[0];
+            if (!file) return;
+            setStatus("جاري تجهيز الصفحة…");
+            shrink(file, function (out) {{ pushFile(out, "page.jpg"); }});
+          }}
+          rear && rear.addEventListener("change", function () {{ onPick(rear); }});
+          front && front.addEventListener("change", function () {{ onPick(front); }});
+        }})();
+        </script>""",
+        unsafe_allow_javascript=True,
+    )
+    if incoming is None:
+        return None
+    raw = incoming.getvalue()
+    jpg = coerce_image(raw) or raw
+    st.session_state[f"_cam_seq_{key}"] = seq + 1
+    return jpg
+
+
 def close_other_cameras(keep=None):
     for name in list(st.session_state.keys()):
         if str(name).startswith("_cam_open_") and name != f"_cam_open_{keep}":
@@ -1910,27 +2128,16 @@ def close_other_cameras(keep=None):
 
 
 def capture_sources(key, *, file_label="المعرض — أي صورة أو ملف من الهاتف", multiple=True, allowed=None, camera_only=False):
-    """زر يفتح كاميرا كبيرة، ثم المعرض. الصور تتجمع صفحة بعد صفحة."""
+    """زر يفتح كاميرا الهاتف مباشرة، ثم المعرض. الصور تتجمع صفحة بعد صفحة."""
     allowed = allowed or (IMG_TYPES + DOC_TYPES)
     bag = st.session_state.setdefault(f"_shots_{key}", [])
     dismissed = st.session_state.setdefault(f"_shot_dismiss_{key}", set())
-    open_key = f"_cam_open_{key}"
-    cam_open = bool(st.session_state.get(open_key))
-    b1, b2 = st.columns(2)
-    if b1.button("صوّر الصفحة", type="primary", key=f"{key}_open", use_container_width=True, disabled=cam_open):
-        close_other_cameras(key)
-        st.session_state[open_key] = True
+    shot = phone_shot(key)
+    if shot:
+        sid = _digest(shot)
+        if sid not in dismissed and sid not in {x[0] for x in bag}:
+            bag.append((sid, f"صورة_{len(bag) + 1}.jpg", shot))
         st.rerun()
-    if b2.button("أغلق الكاميرا", key=f"{key}_close", use_container_width=True, disabled=not cam_open):
-        st.session_state[open_key] = False
-        st.rerun()
-    if cam_open:
-        shot = paper_cam_stage(key)
-        if shot:
-            sid = _digest(shot)
-            if sid not in dismissed and sid not in {x[0] for x in bag}:
-                bag.append((sid, f"صورة_{len(bag) + 1}.jpg", shot))
-            st.rerun()
     uploaded = []
     if not camera_only:
         up = st.file_uploader(file_label, accept_multiple_files=multiple, key=f"{key}_up")
@@ -2600,9 +2807,9 @@ def run_turn(kind, text, raw_files, system_fn, turn_cls, temperature):
 def workshop(kind, placeholder, system_fn, turn_cls, temperature, handle_forced=True):
     mk = f"messages_{kind}"
     _chat_cam = f"chat_{kind}"
-    _attach_open = bool(st.session_state.get(f"_cam_open_{_chat_cam}")) or bool(st.session_state.get(f"_shots_{_chat_cam}"))
+    _attach_open = bool(st.session_state.get(f"_shots_{_chat_cam}"))
     with st.expander("📸 صوّر صفحة أو أرفق أي ملف", expanded=_attach_open):
-        st.caption("إن أردت التصوير اضغط الزر. الكاميرا لا تفتح وحدها. يمكنك أيضاً اختيار صورة أو ملف من الجهاز.")
+        st.caption("اضغط «صوّر الصفحة» فتفتح كاميرا الهاتف مباشرة. يمكنك أيضاً اختيار صورة أو ملف من الجهاز.")
         grabbed = capture_sources(_chat_cam, file_label="📁 أو اختر صورة أو ملفاً من الجهاز")
         if st.button("أرفقها وابنِ عليها", key=f"attach_{kind}", type="primary", use_container_width=True):
             if not grabbed:
@@ -2984,6 +3191,49 @@ ADMIN_EMAIL = _setting("ADMIN_EMAIL", "").strip().lower()
 
 st.set_page_config(page_title="مكتبي البيداغوجي", page_icon="🎓", layout="wide", initial_sidebar_state="collapsed")
 
+st.html(
+    """<script>
+    (function () {
+      try {
+        const url = new URL(window.location.href);
+        if (url.searchParams.get("out") === "1") {
+          localStorage.removeItem("desk_session");
+          url.searchParams.delete("out");
+          window.history.replaceState({}, "", url.toString());
+          return;
+        }
+        const fromUrl = url.searchParams.get("s");
+        const saved = localStorage.getItem("desk_session");
+        if (fromUrl) {
+          localStorage.setItem("desk_session", fromUrl);
+        } else if (saved) {
+          url.searchParams.set("s", saved);
+          window.location.replace(url.toString());
+          return;
+        }
+        document.addEventListener("click", function (ev) {
+          const tab = ev.target && ev.target.closest && ev.target.closest('[role="tab"]');
+          if (!tab) return;
+          const label = (tab.innerText || "").replace(/\\s+/g, " ").trim();
+          if (label) localStorage.setItem("desk_tab", label);
+        }, true);
+        let tries = 0;
+        const restoreTab = setInterval(function () {
+          tries += 1;
+          const want = localStorage.getItem("desk_tab") || "";
+          const tabs = Array.from(document.querySelectorAll('[role="tab"]'));
+          const tab = tabs.find(function (t) { return (t.innerText || "").replace(/\\s+/g, " ").trim() === want; });
+          if (tab && tab.getAttribute("aria-selected") !== "true") {
+            tab.click();
+          }
+          if ((tab && tab.getAttribute("aria-selected") === "true") || tries > 25) clearInterval(restoreTab);
+        }, 200);
+      } catch (e) {}
+    })();
+    </script>""",
+    unsafe_allow_javascript=True,
+)
+
 st.markdown("""<style>
 :root { --ink:#1a2744; --paper:#f4efe6; --red:#8E1B2C; --red-d:#6d1220; --gold:#c4a35a; }
 .stApp { background: var(--paper); color: #1c1917; }
@@ -3105,6 +3355,19 @@ button[kind="primary"]:hover, [data-testid="stBaseButton-primary"]:hover {
   color: #ffffff !important; -webkit-text-fill-color: #ffffff !important; }
 .paper-cam-retake, .paper-cam-retake span, .paper-cam-retake p {
   color: #1a2744 !important; -webkit-text-fill-color: #1a2744 !important; }
+.phone-shot { margin: 8px 0 12px; }
+.phone-shot-main, .phone-shot-front {
+  position: relative; display: flex; align-items: center; justify-content: center;
+  width: 100%; min-height: 64px; border-radius: 16px; font-weight: 800; font-size: 20px;
+  cursor: pointer; overflow: hidden; }
+.phone-shot-main { background: #8E1B2C; color: #fff !important; box-shadow: 0 8px 18px rgba(142, 27, 44, .22); }
+.phone-shot-front {
+  margin-top: 8px; min-height: 52px; background: #fff; color: #1a2744 !important;
+  border: 1px solid #e4d9c8; font-size: 16px; }
+.phone-shot-main span, .phone-shot-front span { color: inherit !important; pointer-events: none; }
+.phone-shot-main input, .phone-shot-front input {
+  position: absolute; inset: 0; opacity: 0; width: 100%; height: 100%; cursor: pointer; font-size: 16px; }
+.phone-shot-status { text-align: center; color: #5c5346 !important; margin: 8px 0 0; font-size: 14px; }
 .paper-cam .paper-cam-bar .paper-cam-shutter,
 .paper-cam button.paper-cam-shutter {
   width: 78px !important; max-width: 78px !important; min-width: 78px !important;
@@ -3161,6 +3424,8 @@ label, label p, [data-testid="stWidgetLabel"], [data-testid="stWidgetLabel"] p,
   .paper-cam .paper-cam-bar .paper-cam-shutter { margin: 0 auto; }
   .grade-step { padding: 8px 4px; }
   .grade-step span { font-size: 13px; }
+  .stButton > button { min-height: 52px !important; }
+  .phone-shot-main { min-height: 68px; font-size: 22px; }
 }
 [data-baseweb="input"] > div, [data-baseweb="textarea"] > div, [data-baseweb="select"] > div {
   background: #fff !important; border-radius: 10px !important; }
@@ -3226,26 +3491,40 @@ st.html(
         const view = window.visualViewport && window.visualViewport.width;
         return Math.min(window.innerWidth || 9999, view || 9999);
       }
-      if (phoneWidth() > 768) return;
-      if (sessionStorage.getItem("desk_phone_menu") === "1") return;
+      function isPhone() { return phoneWidth() <= 768; }
+      function sideOpen(side) {
+        if (!side) return false;
+        const box = side.getBoundingClientRect();
+        if (side.getAttribute("aria-expanded") === "false") return false;
+        if (side.getAttribute("data-collapsed") === "true") return false;
+        return box.width > 40 && box.left > -20;
+      }
       function closeMenu() {
         const side = document.querySelector('[data-testid="stSidebar"]');
-        if (!side) return false;
-        if (side.getAttribute("data-collapsed") === "true") {
-          sessionStorage.setItem("desk_phone_menu", "1");
-          return true;
-        }
+        if (!sideOpen(side)) return true;
         const btn = document.querySelector('[data-testid="stSidebarCollapseButton"] button')
-          || document.querySelector('button[aria-label="Collapse sidebar"]');
-        if (!btn) return false;
-        btn.click();
+          || document.querySelector('button[aria-label="Collapse sidebar"]')
+          || Array.from(side.querySelectorAll("button")).find(function (b) {
+            return (b.innerText || "").indexOf("keyboard_double_arrow_left") !== -1;
+          });
+        if (btn) btn.click();
         return false;
       }
-      let n = 0;
-      const timer = setInterval(function () {
-        n += 1;
-        if (closeMenu() || n > 40) clearInterval(timer);
-      }, 200);
+      document.addEventListener("click", function (ev) {
+        if (!isPhone()) return;
+        const t = ev.target;
+        const openBtn = t && t.closest && (
+          t.closest('[data-testid="stExpandSidebarButton"]')
+          || t.closest('[data-testid="collapsedControl"]')
+          || t.closest('[data-testid="stSidebarCollapsedControl"]')
+        );
+        if (openBtn) sessionStorage.setItem("desk_phone_menu", "1");
+      }, true);
+      setInterval(function () {
+        if (!isPhone()) return;
+        if (sessionStorage.getItem("desk_phone_menu") === "1") return;
+        closeMenu();
+      }, 400);
     })();
     </script>""",
     unsafe_allow_javascript=True,
@@ -3272,7 +3551,7 @@ if "user" not in st.session_state:
     c1, c2, c3 = st.columns(3)
     c1.info("**الجذاذة**\n\nالمستوى والدرس من البرنامج. المسودة تخرج جاهزة، واسمك على الورقة.")
     c2.info("**الفرض وسلّمه**\n\nالأجزاء والنقاط التي تحددها، ومعها عناصر الإجابة نقطة بنقطة.")
-    c3.info("**تصحيح الأوراق**\n\nتصوّر الورقة بعد الزر، وتراجع العلامة قبل اعتمادها.")
+    c3.info("**تصحيح الأوراق**\n\nتصوّر الورقة بكاميرا الهاتف، وتراجع العلامة قبل اعتمادها.")
     st.divider()
     if st.button("ادخل إلى مكتبك", type="primary", use_container_width=True):
         st.session_state.user = {"email": None, "owner": "guest:" + str(uuid.uuid4()), "display": "الأستاذ(ة)"}
@@ -3344,6 +3623,44 @@ if not st.session_state.get("_desk_restored"):
         st.session_state.ex_duration = _desk["exam_duration"]
     if isinstance(_desk.get("exam_total"), (int, float)) and 1 <= float(_desk["exam_total"]) <= 100:
         st.session_state.ex_total = float(_desk["exam_total"])
+    if isinstance(_desk.get("grading_methods"), dict):
+        st.session_state.pf_grading_methods = dict(_desk["grading_methods"])
+    if _desk.get("grade_view") in (1, 2, 3):
+        st.session_state.grade_view = int(_desk["grade_view"])
+    if _desk.get("grade_unlocked") in (1, 2, 3):
+        st.session_state._grade_unlocked = int(_desk["grade_unlocked"])
+    if _desk.get("barem_ok"):
+        st.session_state._barem_ok = _desk["barem_ok"]
+    if str(_desk.get("barem_text") or "").strip():
+        st.session_state._grade_barem_text = str(_desk["barem_text"])
+        st.session_state.barem_text = str(_desk["barem_text"])
+    if _desk.get("grade_exam_pick"):
+        st.session_state.grade_exam_pick = _desk["grade_exam_pick"]
+    _exam_kept = _unpack_named_files(_desk.get("exam_files"))
+    _barem_kept = _unpack_named_files(_desk.get("barem_files"))
+    if _exam_kept:
+        st.session_state._grade_exam_files = _exam_kept
+    if _barem_kept:
+        st.session_state._grade_barem_files = _barem_kept
+    for _shot_name, _shot_bag in (_desk.get("shots") or {}).items():
+        _restored_shots = _unpack_shot_bag(_shot_bag)
+        if _restored_shots:
+            st.session_state[f"_shots_{_shot_name}"] = _restored_shots
+    _calib_kept = _unpack_page_bag(_desk.get("calib_bag"))
+    if _calib_kept:
+        st.session_state.calib_bag = _calib_kept
+    _grade_kept = _unpack_page_bag(_desk.get("grade_bag"))
+    if _grade_kept:
+        st.session_state.grade_bag = _grade_kept
+    if isinstance(_desk.get("calib_cur"), int):
+        st.session_state.calib_cur = _desk["calib_cur"]
+    if str(_desk.get("class_name") or "").strip():
+        st.session_state.class_name = str(_desk["class_name"])
+    if isinstance(_desk.get("grade_rows"), list) and _desk["grade_rows"] and "grades" not in st.session_state:
+        st.session_state.grades = _desk["grade_rows"]
+    _pending_kept = _unpack_pending(_desk.get("grade_pending"))
+    if _pending_kept and _pending_kept.get("pages"):
+        st.session_state._grade_pending = _pending_kept
 if st.session_state.pop("_apply_prep_grade", False):
     _pg = st.session_state.get("prep_grade")
     if _pg:
@@ -3416,6 +3733,7 @@ def _end_session():
     st.session_state.clear()
     try:
         st.query_params.clear()
+        st.query_params["out"] = "1"
     except Exception:
         pass
 
@@ -3719,7 +4037,7 @@ with tab_lesson:
                                    horizontal=True, key="prep_source")
             prep_files = []
             if prep_source.startswith("أرفع"):
-                st.caption("صوّر صفحات الدرس إن شئت. الكاميرا لا تفتح إلا بعد الزر.")
+                st.caption("اضغط «صوّر الصفحة» فتفتح كاميرا الهاتف مباشرة.")
                 prep_files = capture_sources("prep_lesson", file_label="📁 أو اختر صورة أو PDF أو أي ملف")
             prep_note = st.text_input("ملاحظة قصيرة (اختياري)", key="prep_note", placeholder="مثال: ركّز على التمارين")
             _go = "أعد بناء المسودة" if rebuild else "ابنِ المسودة"
@@ -3773,11 +4091,11 @@ with tab_lesson:
             st.session_state.pop("_lesson_resumed_title", None)
             st.rerun()
         n2.caption("تبقى المادة والمستوى والمدة. ينتقل الاختيار إلى الدرس التالي في البرنامج.")
-        _lesson_edit_open = bool(st.session_state.get("_cam_open_chat_lesson")) or bool(st.session_state.get("_shots_chat_lesson"))
+        _lesson_edit_open = bool(st.session_state.get("_shots_chat_lesson"))
         with st.expander("عدّل بالكلام", expanded=_lesson_edit_open):
             st.caption("اكتب التعديل كما تقوله لزميل: أضف مثالاً، اختصر التمهيد، غيّر التقويم.")
             workshop("lesson", "اطلب تعديلاً على الجذاذة...", lesson_system, LessonTurn, prof("creativity"), handle_forced=False)
-        with st.expander("غيّر الدرس أو أعد البناء", expanded=bool(st.session_state.get("_cam_open_prep_lesson"))):
+        with st.expander("غيّر الدرس أو أعد البناء", expanded=bool(st.session_state.get("_shots_prep_lesson"))):
             _lesson_form(rebuild=True)
     else:
         _lesson_form(rebuild=False)
@@ -3811,10 +4129,10 @@ with tab_exam:
             st.success("حُفظت طريقتك لهذه المادة وهذا المستوى.")
         if saved:
             st.caption("طريقة محفوظة لهذه المادة وهذا المستوى. الفرض التالي يُبنى عليها.")
-        _past_open = bool(st.session_state.get("_cam_open_exam_past")) or bool(st.session_state.get("_shots_exam_past"))
+        _past_open = bool(st.session_state.get("_shots_exam_past"))
         with st.expander("إن شئت، أبني على فروضك السابقة", expanded=_past_open):
             st.caption("اختياري. فرضان من نفس المادة والمستوى يكفيان. ارفع ورقة فارغة بلا أسماء تلاميذ. نستخرج طريقتك فقط، ولا ننسخ أسئلة الفرض القديم.")
-            st.caption("صوّر الفرض السابق إن شئت. الكاميرا لا تفتح إلا بعد الزر.")
+            st.caption("اضغط «صوّر الصفحة» فتفتح كاميرا الهاتف مباشرة.")
             past_files = capture_sources("exam_past", file_label="📁 أو اختر صورة أو PDF أو Word")
             if st.button("افهم طريقتي", key="exam_past_go", use_container_width=True):
                 if not past_files:
@@ -3886,7 +4204,7 @@ with tab_exam:
                                    horizontal=True, key="exam_source")
             exam_files = []
             if exam_source.startswith("أرفع"):
-                st.caption("صوّر صفحات الدرس إن شئت. الكاميرا لا تفتح إلا بعد الزر.")
+                st.caption("اضغط «صوّر الصفحة» فتفتح كاميرا الهاتف مباشرة.")
                 exam_files = capture_sources("prep_exam", file_label="📁 أو اختر صورة أو PDF أو أي ملف")
             _exam_method_box()
             st.caption(f"لغة هذا الفرض: {paper_language_for(exam_grade)}. تتبع المادة والمستوى، ويمكنك تغييرها من القائمة الجانبية.")
@@ -3972,12 +4290,12 @@ with tab_exam:
             st.session_state.pop("_exam_resumed_title", None)
             st.rerun()
         n2.caption("تبقى المادة والمستوى. الفرض السابق يبقى في محفوظاتك.")
-        _exam_edit_open = bool(st.session_state.get("_cam_open_chat_exam")) or bool(st.session_state.get("_shots_chat_exam"))
+        _exam_edit_open = bool(st.session_state.get("_shots_chat_exam"))
         with st.expander("عدّل بالكلام", expanded=_exam_edit_open):
             st.caption("اكتب التعديل كما تقوله لزميل: غيّر سؤالاً، عدّل النقاط، شدّد السلّم.")
             workshop("exam", "اطلب تعديلاً على الفرض أو سلّمه...",
                      lambda: exam_system(exam_title, exam_total_now), ExamTurn, min(prof("creativity"), 0.5), handle_forced=False)
-        with st.expander("غيّر الفرض أو أعد البناء", expanded=bool(st.session_state.get("_cam_open_prep_exam")) or bool(st.session_state.get("_cam_open_exam_past"))):
+        with st.expander("غيّر الفرض أو أعد البناء", expanded=bool(st.session_state.get("_shots_prep_exam")) or bool(st.session_state.get("_shots_exam_past"))):
             _exam_form(rebuild=True)
     else:
         _exam_form(rebuild=False)
@@ -4086,52 +4404,31 @@ with tab_grader:
         st.session_state.grade_view = _step
         st.session_state._grade_unlocked = _step
     _view = int(st.session_state.get("grade_view") or _step)
-    if _view > _step:
+    if _view not in (1, 2, 3):
         _view = _step
         st.session_state.grade_view = _view
     _scope = " · ".join(x for x in (prof("subject") or "المادة", grade_label()) if x)
     st.markdown(f'<div class="grade-scope">{_scope}</div>', unsafe_allow_html=True)
     st.caption("طريقة التصحيح تُحفظ لهذه المادة وهذا المستوى" + (" وهذه الشعبة." if prof("grade") not in NO_SECTION_GRADES and prof("section") not in ("", SECTION_NONE) else "."))
-    st.caption("اضغط أي خانة. إن لم تُفتح بعد، يظهر لك ما ينقص.")
+    st.caption("اضغط أي خانة فتتغير الصفحة. إن نقص شيء، يظهر لك في الخانة نفسها.")
     gs1, gs2, gs3 = st.columns(3)
     if gs1.button("1  السلّم", key="grade_step_1", use_container_width=True, type="primary" if _view == 1 else "secondary"):
         st.session_state.grade_view = 1
         st.session_state.pop("_grade_lock_msg", None)
         st.rerun()
     if gs2.button("2  طريقتك", key="grade_step_2", use_container_width=True, type="primary" if _view == 2 else "secondary"):
-        if _barem_ready:
-            st.session_state.grade_view = 2
-            st.session_state.pop("_grade_lock_msg", None)
-        else:
-            st.session_state._grade_lock_msg = "اعتمد السلّم أولاً. بعدها تُفتح خانة طريقتك."
+        st.session_state.grade_view = 2
+        st.session_state.pop("_grade_lock_msg", None)
         st.rerun()
     if gs3.button("3  أوراق القسم", key="grade_step_3", use_container_width=True, type="primary" if _view == 3 else "secondary"):
-        if _barem_ready and _method_ready:
-            st.session_state.grade_view = 3
-            st.session_state.pop("_grade_lock_msg", None)
-        elif not _barem_ready:
-            st.session_state._grade_lock_msg = "اعتمد السلّم أولاً. بعدها تُفتح خانة أوراق القسم."
-        else:
-            st.session_state._grade_lock_msg = "احفظ طريقتك أولاً. بعدها تُفتح خانة أوراق القسم."
-        st.rerun()
-    _lock_msg = st.session_state.get("_grade_lock_msg") or ""
-    _lock_still = (
-        (not _barem_ready and "اعتمد السلّم" in _lock_msg)
-        or (_barem_ready and not _method_ready and "احفظ طريقتك" in _lock_msg)
-    )
-    if _lock_msg and not _lock_still:
+        st.session_state.grade_view = 3
         st.session_state.pop("_grade_lock_msg", None)
-        _lock_msg = ""
-    if _lock_msg:
-        st.info(_lock_msg)
-    st.markdown(
-        f'<div class="grade-step-nav-mark" data-lock2="{0 if _barem_ready else 1}" data-lock3="{0 if (_barem_ready and _method_ready) else 1}"></div>',
-        unsafe_allow_html=True,
-    )
+        st.rerun()
     st.html(
         """<script>
         (function () {
           function keepStepRow() {
+            const phone = Math.min(window.innerWidth || 9999, (window.visualViewport && window.visualViewport.width) || 9999) <= 768;
             const blocks = document.querySelectorAll('[data-testid="stHorizontalBlock"]');
             blocks.forEach(function (block) {
               const labels = Array.from(block.querySelectorAll("button")).map(function (btn) {
@@ -4141,23 +4438,18 @@ with tab_grader:
                 && labels.some(function (t) { return t.indexOf("طريقتك") !== -1; });
               if (!hit) return;
               block.style.setProperty("display", "flex", "important");
-              block.style.setProperty("flex-wrap", "nowrap", "important");
+              block.style.setProperty("flex-wrap", phone ? "wrap" : "nowrap", "important");
               block.style.setProperty("gap", "8px", "important");
               Array.from(block.children).forEach(function (col) {
-                col.style.setProperty("min-width", "0", "important");
-                col.style.setProperty("flex", "1 1 0", "important");
-                col.style.setProperty("width", "auto", "important");
+                col.style.setProperty("min-width", phone ? "100%" : "0", "important");
+                col.style.setProperty("flex", phone ? "1 1 100%" : "1 1 0", "important");
+                col.style.setProperty("width", phone ? "100%" : "auto", "important");
               });
-              const mark = document.querySelector(".grade-step-nav-mark");
-              const lock2 = mark && mark.getAttribute("data-lock2") === "1";
-              const lock3 = mark && mark.getAttribute("data-lock3") === "1";
               block.querySelectorAll("button").forEach(function (btn) {
-                btn.style.setProperty("min-height", "52px", "important");
+                btn.style.setProperty("min-height", "56px", "important");
                 btn.style.setProperty("font-weight", "700", "important");
-                btn.style.setProperty("white-space", "nowrap", "important");
-                const label = (btn.innerText || "").replace(/\\s+/g, " ");
-                const locked = (lock2 && label.indexOf("طريقتك") !== -1) || (lock3 && label.indexOf("أوراق القسم") !== -1);
-                btn.style.setProperty("opacity", locked ? "0.55" : "1", "important");
+                btn.style.setProperty("opacity", "1", "important");
+                btn.style.pointerEvents = "auto";
               });
             });
           }
@@ -4250,7 +4542,15 @@ with tab_grader:
             st.caption(f"العلامة القصوى {exam_total(draft):g}." if draft else "راجعت السلّم واعتمدته.")
             st.text((barem or "")[:4000])
 
-    if _view == 2:
+    if _view == 2 and not _barem_ready:
+        with st.container(border=True):
+            st.markdown("**طريقتك في الإصلاح**")
+            st.info("اعتمد السلّم أولاً. بعدها تصوّر الأوراق المصححة وتحفظ طريقتك.")
+            if st.button("ارجع إلى السلّم", type="primary", key="grade_back_from_2", use_container_width=True):
+                st.session_state.grade_view = 1
+                st.rerun()
+
+    if _view == 2 and _barem_ready:
         with st.container(border=True):
             st.markdown("**طريقتك في الإصلاح**")
             if _saved_method and not st.session_state.get("_calib_update"):
@@ -4297,26 +4597,16 @@ with tab_grader:
                         st.session_state.calib_cam_open = False
                         st.rerun()
                 st.markdown(f"**{_labels_c[_cc]}**")
-                st.caption("صوّر كل صفحات هذه الورقة، وعليها علاماتك. الكاميرا الخلفية لا تفتح إلا بعد الزر.")
-                _calib_open = bool(st.session_state.get("calib_cam_open"))
-                k1, k2 = st.columns(2)
-                if k1.button("صوّر الصفحة", type="primary", key="calib_cam_open_btn", use_container_width=True, disabled=_calib_open):
-                    close_other_cameras("calib_live")
-                    st.session_state.calib_cam_open = True
+                st.caption("صوّر كل صفحات هذه الورقة، وعليها علاماتك. الزر يفتح كاميرا الهاتف مباشرة.")
+                shot = phone_shot("calib_live")
+                if shot:
+                    sid = _digest(shot)
+                    bag = st.session_state.setdefault("calib_bag", {})
+                    slot = bag.setdefault(_cc, [])
+                    dismissed = st.session_state.setdefault("_shot_dismiss_calib_live", set())
+                    if sid and sid not in dismissed and sid not in {s for s, _ in slot}:
+                        slot.append((sid, shot))
                     st.rerun()
-                if k2.button("أغلق الكاميرا", key="calib_cam_close_btn", use_container_width=True, disabled=not _calib_open):
-                    st.session_state.calib_cam_open = False
-                    st.rerun()
-                if _calib_open:
-                    shot = paper_cam_stage("calib_live")
-                    if shot:
-                        sid = _digest(shot)
-                        bag = st.session_state.setdefault("calib_bag", {})
-                        slot = bag.setdefault(_cc, [])
-                        dismissed = st.session_state.setdefault("_shot_dismiss_calib_live", set())
-                        if sid and sid not in dismissed and sid not in {s for s, _ in slot}:
-                            slot.append((sid, shot))
-                        st.rerun()
                 shots_now = list(st.session_state.get("calib_bag", {}).get(_cc, []))
                 if shots_now:
                     st.caption(f"صفحات هذه الورقة: {len(shots_now)}")
@@ -4378,9 +4668,23 @@ with tab_grader:
         _method_ready = bool(saved_grading_method()) and not st.session_state.get("_calib_update")
 
     _ready_to_grade = _barem_ready and _method_ready and _view == 3
-    if _view == 3 and _saved_method:
+    if _view == 3 and not _barem_ready:
+        with st.container(border=True):
+            st.markdown("**أوراق القسم**")
+            st.info("اعتمد السلّم أولاً. بعدها تُفتح أوراق القسم.")
+            if st.button("ارجع إلى السلّم", type="primary", key="grade_back_from_3", use_container_width=True):
+                st.session_state.grade_view = 1
+                st.rerun()
+    elif _view == 3 and not _method_ready:
+        with st.container(border=True):
+            st.markdown("**أوراق القسم**")
+            st.info("احفظ طريقتك أولاً. بعدها تصوّر أوراق التلاميذ.")
+            if st.button("اذهب إلى طريقتك", type="primary", key="grade_go_method", use_container_width=True):
+                st.session_state.grade_view = 2
+                st.rerun()
+    elif _view == 3 and _saved_method:
         st.success("✓ السلّم وطريقتك جاهزان. صوّر ورقة واحدة، راجع العلامة بجانب الصورة، ثم اكتبها على الورقة.")
-        if st.button("حدّث طريقتي من أوراق مصححة", key="calib_update_btn", use_container_width=True):
+        if st.button("حدّث طريقتي من أوراق مصححة", key="calib_update_btn_ready", use_container_width=True):
             st.session_state["_calib_update"] = True
             st.session_state.grade_view = 2
             st.rerun()
@@ -4506,28 +4810,18 @@ with tab_grader:
             _paper_n = len(_prev) + 1
             st.markdown(
                 f"""<div class="cam-desk"><h3>ورقة التلميذ {_paper_n}</h3>
-                <p>صوّر كل صفحات هذه الورقة. بعد كل صفحة راجعها، ثم صوّر الصفحة التالية. الكاميرا لا تفتح إلا بعد الزر.</p></div>""",
+                <p>صوّر كل صفحات هذه الورقة. الزر يفتح كاميرا الهاتف مباشرة. بعد كل صفحة صوّر الصفحة التالية.</p></div>""",
                 unsafe_allow_html=True,
             )
-            cam_open = bool(st.session_state.get("grade_cam_open"))
-            c_open, c_close = st.columns(2)
-            if c_open.button("صوّر الصفحة", type="primary", key="grade_cam_open_btn", use_container_width=True, disabled=cam_open):
-                close_other_cameras("grade_live")
-                st.session_state.grade_cam_open = True
+            shot = phone_shot("grade_live")
+            if shot:
+                sid = _digest(shot)
+                dismissed = st.session_state.setdefault("_shot_dismiss_grade_live", set())
+                bag = st.session_state.setdefault("grade_bag", {})
+                slot = bag.setdefault(0, [])
+                if sid and sid not in dismissed and sid not in {s for s, _ in slot}:
+                    slot.append((sid, shot))
                 st.rerun()
-            if c_close.button("أغلق الكاميرا", key="grade_cam_close_btn", use_container_width=True, disabled=not cam_open):
-                st.session_state.grade_cam_open = False
-                st.rerun()
-            if cam_open:
-                shot = paper_cam_stage("grade_live")
-                if shot:
-                    sid = _digest(shot)
-                    dismissed = st.session_state.setdefault("_shot_dismiss_grade_live", set())
-                    bag = st.session_state.setdefault("grade_bag", {})
-                    slot = bag.setdefault(0, [])
-                    if sid and sid not in dismissed and sid not in {s for s, _ in slot}:
-                        slot.append((sid, shot))
-                    st.rerun()
             shots_now = list(st.session_state.get("grade_bag", {}).get(0, []))
             if shots_now:
                 st.caption(f"صفحات هذه الورقة: {len(shots_now)}")
