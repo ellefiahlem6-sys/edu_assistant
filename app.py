@@ -23,6 +23,8 @@ from docx.shared import Inches, Mm, Pt
 from openai import OpenAI
 from pydantic import BaseModel
 
+from programmes import lesson_program
+
 logging.basicConfig(level=logging.INFO)
 log = logging.getLogger("edu-assistant")
 
@@ -300,12 +302,38 @@ def make_table(doc, rows, widths, lang, grid=True):
 
 
 ACCENT_COLORS = {"أزرق": ("1F4E79", "DCE9F5"), "أخضر": ("2E6B3A", "DDEFE0"), "بنفسجي": ("5B3A8C", "E8E0F3"),
-                 "برتقالي": ("B35C00", "FBE8D0"), "أحمر": ("9B2C2C", "F6DCDC"), "رمادي": ("404040", "E7E6E6")}
-ACCENT = {"name": None}
+                 "برتقالي": ("B35C00", "FBE8D0"), "أحمر": ("9B2C2C", "F6DCDC"), "رمادي": ("404040", "E7E6E6"),
+                 "كحلي": ("1A2744", "E4E8F0"), "عنابي": ("8E1B2C", "F6E4E7"), "تركواز": ("0F6E6B", "DDF3F2"),
+                 "ذهبي": ("8A6A12", "F8F1D8"), "بني": ("6B4226", "F3E8DF"), "وردي": ("9D174D", "FCE7F0")}
+DOC_DESIGNS = {
+    "كلاسيكي للطباعة": {"accent": None, "border": "single", "sz": "8"},
+    "رسمي مؤطر": {"accent": None, "border": "double", "sz": "12"},
+    "أزرق مدرسي": {"accent": "أزرق", "border": "single", "sz": "12"},
+    "أخضر هادئ": {"accent": "أخضر", "border": "single", "sz": "12"},
+    "كحلي رسمي": {"accent": "كحلي", "border": "double", "sz": "12"},
+    "عنابي": {"accent": "عنابي", "border": "single", "sz": "12"},
+    "تركواز": {"accent": "تركواز", "border": "single", "sz": "10"},
+    "بنفسجي": {"accent": "بنفسجي", "border": "single", "sz": "12"},
+    "برتقالي دافئ": {"accent": "برتقالي", "border": "single", "sz": "10"},
+    "ذهبي خفيف": {"accent": "ذهبي", "border": "double", "sz": "10"},
+    "رمادي هادئ": {"accent": "رمادي", "border": "single", "sz": "8"},
+    "بني دافئ": {"accent": "بني", "border": "single", "sz": "10"},
+    "وردي هادئ": {"accent": "وردي", "border": "single", "sz": "10"},
+    "بلا إطار": {"accent": None, "border": "none", "sz": "0"},
+}
+ACCENT = {"name": None, "border": "double", "sz": "12"}
 
 
 def set_accent(name):
     ACCENT["name"] = name if name in ACCENT_COLORS else None
+
+
+def apply_design():
+    name = st.session_state.get("pf_doc_design") or "رسمي مؤطر"
+    design = DOC_DESIGNS.get(name, DOC_DESIGNS["رسمي مؤطر"])
+    ACCENT["name"] = design["accent"]
+    ACCENT["border"] = design["border"]
+    ACCENT["sz"] = design["sz"]
 
 
 def shade(cell, fill="E7E6E6"):
@@ -476,6 +504,8 @@ def chart_png(ch, lang):
 
 
 def add_page_border(doc):
+    if ACCENT.get("border") == "none":
+        return
     for section in doc.sections:
         sectPr = section._sectPr
         for old in sectPr.findall(qn("w:pgBorders")):
@@ -484,8 +514,8 @@ def add_page_border(doc):
         pg.set(qn("w:offsetFrom"), "page")
         for name in ("top", "left", "bottom", "right"):
             b = OxmlElement(f"w:{name}")
-            b.set(qn("w:val"), "double")
-            b.set(qn("w:sz"), "12")
+            b.set(qn("w:val"), "single" if ACCENT.get("border") == "single" else "double")
+            b.set(qn("w:sz"), str(ACCENT.get("sz") or "12"))
             b.set(qn("w:space"), "24")
             b.set(qn("w:color"), ACCENT_COLORS[ACCENT["name"]][0] if ACCENT["name"] else "000000")
             pg.append(b)
@@ -498,6 +528,7 @@ def add_page_border(doc):
 
 
 def new_doc():
+    apply_design()
     doc = Document()
     s = doc.sections[0]
     s.page_width, s.page_height = Mm(210), Mm(297)
@@ -896,6 +927,10 @@ def init_db():
             c.execute("ALTER TABLE accounts ADD COLUMN profile TEXT")
         except sqlite3.OperationalError:
             pass
+    try:
+        c.execute("ALTER TABLE sessions ADD COLUMN desk TEXT")
+    except Exception:
+        pass
     conn.commit()
     conn.close()
 
@@ -1084,6 +1119,49 @@ def session_save_chats(tok, lesson, exam):
         log.exception("session_save_chats")
 
 
+def _desk_snapshot():
+    grade = st.session_state.get("prep_grade") or prof("grade")
+    section = st.session_state.get("prep_section") or SECTION_NONE
+    sig = f"{prof('subject')}|{grade}|{section}"
+    axis = st.session_state.get(f"prep_axis_pick|{sig}")
+    lesson = st.session_state.get(f"prep_lesson_pick|{sig}|{axis}") if axis else None
+    return {
+        "subject": prof("subject"),
+        "grade": prof("grade"),
+        "grades": prof("grades") if isinstance(prof("grades"), list) else [prof("grade")],
+        "section": prof("section"),
+        "language": prof("language"),
+        "prep_grade": grade,
+        "prep_duration": st.session_state.get("prep_duration"),
+        "prep_section": section,
+        "axis": axis,
+        "lesson": lesson,
+    }
+
+
+def session_save_desk(tok, data):
+    try:
+        conn = db()
+        conn.execute("UPDATE sessions SET desk=? WHERE token=?", (json.dumps(data, ensure_ascii=False), tok))
+        conn.commit()
+        conn.close()
+    except Exception:
+        log.exception("session_save_desk")
+
+
+def session_load_desk(tok):
+    try:
+        conn = db()
+        row = conn.execute("SELECT desk FROM sessions WHERE token=?", (tok,)).fetchone()
+        conn.close()
+        if row and row[0]:
+            data = json.loads(row[0])
+            return data if isinstance(data, dict) else {}
+    except Exception:
+        log.exception("session_load_desk")
+    return {}
+
+
 def session_drop(tok):
     try:
         conn = db()
@@ -1139,6 +1217,13 @@ def friendly_error(e):
 if not st.session_state.get("_db_ready"):
     init_db()
     st.session_state["_db_ready"] = True
+try:
+    _schema = db()
+    _schema.execute("ALTER TABLE sessions ADD COLUMN desk TEXT")
+    _schema.commit()
+    _schema.close()
+except Exception:
+    pass
 
 # =====================================================================
 # المفتاح وعميل OpenAI
@@ -1560,7 +1645,11 @@ PROFILE_DEFAULTS = {
     "name": "", "school": "المعهد الثانوي", "cycle": "إعدادي وثانوي", "grade": "السابعة أساسي", "section": SECTION_NONE,
     "subject": "", "language": "العربية", "creativity": 0.7,
     "method_lesson": "", "method_exam": "", "method_grading": "", "notes": "",
+    "doc_design": "رسمي مؤطر", "grades": ["السابعة أساسي"],
 }
+
+def lesson_hints(subject, grade, section=None):
+    return lesson_program(subject, grade, section)
 
 
 SUBJECT_CHOICES = ["— اختر —", "التربية المدنية", "التربية الإسلامية", "اللغة العربية", "اللغة الفرنسية", "اللغة الإنجليزية",
@@ -1568,10 +1657,39 @@ SUBJECT_CHOICES = ["— اختر —", "التربية المدنية", "الت�
                    "التكنولوجيا", "الاقتصاد", "التصرف", "التربية التشكيلية", "التربية الموسيقية", "التربية البدنية"]
 
 
+FRENCH_SECONDARY = {"الرياضيات", "الفيزياء", "علوم الحياة والأرض", "التكنولوجيا"}
+
+
+def suggested_language(subject, grade):
+    subject = (subject or "").strip()
+    if subject == "اللغة الفرنسية":
+        return "الفرنسية"
+    if subject == "اللغة الإنجليزية":
+        return "الإنجليزية"
+    if subject in FRENCH_SECONDARY and grade not in NO_SECTION_GRADES:
+        return "الفرنسية"
+    return "العربية"
+
+
+def apply_suggested_language(grade=None):
+    if st.session_state.get("pf_language_locked"):
+        return
+    st.session_state.pf_language = suggested_language(
+        st.session_state.get("pf_subject", ""),
+        grade or st.session_state.get("prep_grade") or st.session_state.get("pf_grade"),
+    )
+
+
+def lock_language():
+    st.session_state.pf_language_locked = True
+
+
 def pick_subject():
     v = st.session_state.get("subj_pick")
     if v and v != SUBJECT_CHOICES[0]:
         st.session_state["pf_subject"] = v
+        st.session_state.pf_language_locked = False
+        apply_suggested_language()
 
 
 def prof(k):
@@ -1594,7 +1712,11 @@ def init_profile_state():
         v = saved.get(k, default)
         if k == "name" and not v:
             v = u["display"] if u["email"] else ""
+        if k == "grades" and not isinstance(v, list):
+            v = [saved.get("grade") or PROFILE_DEFAULTS["grade"]]
         st.session_state.setdefault(f"pf_{k}", v)
+    if not st.session_state.get("pf_grades"):
+        st.session_state.pf_grades = [st.session_state.get("pf_grade") or PROFILE_DEFAULTS["grade"]]
     st.session_state.pf_init = True
 
 
@@ -1632,9 +1754,11 @@ def lesson_system():
 
 القواعد:
 1. اكتب المحتوى الفعلي مباشرة (نصوص، أسئلة، أنشطة، أمثلة)، ولا تكتب أبداً «يقوم المعلم بـ» أو «يطرح الأستاذ».
-2. ابنِ فقط على ما قدمه الأستاذ (عنوان، نص، صفحة مستخرجة من صورة). إن نقصك مصدر أو معلومة جوهرية فاسأله في reply وأعد draft = null، ولا تخترع.
+2. إن أعطاك الأستاذ عنوان الدرس، ابنِ المسودة من المنهاج المناسب لمادته ومستواه، واطلب منه مراجعتها. إن رفع صفحات أو نصاً فالتزم بما فيها ولا تنقل منه ما ليس في المصدر. إن نقص عنوان الدرس فاسأله في reply وأعد draft = null.
+   ابنِ الجذاذة على هذا القالب ما لم يطلب الأستاذ غير ذلك: الأهداف، التمهيد، الأنشطة، التقويم، الزمن، الموارد. كل عنصر كتلة مستقلة بعنوان واضح.
+   مدة الحصة: {st.session_state.get("prep_duration") or "55 دقيقة"}. وزّع زمن الأنشطة والتمهيد والتقويم بحيث يساوي مجموعها مدة الحصة، واكتب الزمن أمام كل مرحلة.
 3. عند أي طلب تعديل (أضف/احذف/غيّر/اختصر) عدّل المسودة الحالية وأعدها كاملة في draft.
-4. اجعل المستوى مناسباً لتلاميذ {grade_label()}.
+4. اجعل المستوى مناسباً لتلاميذ {grade_label()}، ولا تخلط بين مستويين.
 5. تحقق داخلياً من دقة المعلومات قبل الإجابة، ولا تكتب هذه المراجعة.
 6. في reply جملة أو جملتان فقط: ما فعلته أو ما تحتاجه. لا تكرر المسودة في reply.
 7. التنسيق داخل content: استعمل **العريض** والقوائم (- عنصر) والعناوين (# عنوان)، وجداول Markdown (| عمود | عمود |) عند الحاجة لتلخيص خاصيات أو مقارنات. كل ذلك يظهر منسقاً في Word.
@@ -1679,7 +1803,7 @@ def exam_system(exam_title, total):
 # ورشة المحادثة
 # =====================================================================
 GREETINGS = {
-    "lesson": "أهلاً بك. اكتب عنوان الدرس، أو صوّر صفحته بالكاميرا من الأسفل. نبني الجذاذة ثم تعدّلها بكلامك: أضف، احذف، غيّر.",
+    "lesson": "المسودة بين يديك. اطلب تعديلاً إن شئت: أضف، احذف، غيّر، اختصر. القرار يبقى لك.",
     "exam": "أهلاً بك. أخبرني بمواضيع الفرض، أو صوّر صفحات الدرس. أحدد معك الأجزاء والنقاط، ويخرج الفرض مع سلّم إصلاح جاهز للتصحيح.",
 }
 
@@ -1690,6 +1814,9 @@ def reset_chat(kind):
     st.session_state[f"draft_{kind}"] = None
     st.session_state[f"ver_{kind}"] = st.session_state.get(f"ver_{kind}", 0) + 1
     st.session_state.pop("exam_b", None)
+    if kind == "lesson":
+        st.session_state._lesson_resume_done = True
+        st.session_state.pop("_lesson_resumed_title", None)
 
 
 def load_chat(chat_id, kind):
@@ -1732,43 +1859,12 @@ def render_message(m):
             st.image(b, width=260)
 
 
-def workshop(kind, placeholder, system_fn, turn_cls, temperature):
+def run_turn(kind, text, raw_files, system_fn, turn_cls, temperature):
     mk, ik, dk = f"messages_{kind}", f"chat_id_{kind}", f"draft_{kind}"
-    with st.expander("📸 صوّر صفحة أو أرفق أي ملف", expanded=False):
-        st.caption("علّم «فتح الكاميرا» لتلتقط الصفحة مباشرة، أو اختر صورة من المعرض أو ملفاً من واتساب وDrive حتى لو بلا امتداد.")
-        _cam_on = st.checkbox("فتح الكاميرا", key=f"cam_on_{kind}")
-        grabbed = sources_box(f"chat_{kind}", camera=_cam_on)
-        if st.button("أرفقها للمحادثة وابنِ عليها", key=f"attach_{kind}", type="primary", use_container_width=True):
-            if not grabbed:
-                st.warning("صوّر صفحة أو اختر ملفاً أولاً.")
-            else:
-                st.session_state[f"force_turn_{kind}"] = (
-                    "هذه صفحات أرفقتها. استخرج محتواها وابنِ عليه وفق طريقتي.",
-                    grabbed,
-                )
-                st.session_state[f"_shots_chat_{kind}"] = []
-                st.rerun()
-    box = st.container(height=420, border=True)
-    with box:
-        for m in st.session_state[mk]:
-            render_message(m)
-    prompt = st.chat_input(placeholder, accept_file="multiple", key=f"input_{kind}")
-    forced = st.session_state.pop(f"force_turn_{kind}", None)
-    if not prompt and not forced:
-        return
     if not require_credit():
         return
-
-    if forced:
-        text, _all = forced
-    else:
-        text = getattr(prompt, "text", None)
-        if text is None:
-            text = str(prompt)
-        text = text.strip()
-        _all = norm_files(list(getattr(prompt, "files", None) or []), IMG_TYPES + DOC_TYPES)
-    files = [shrink(f.getvalue()) for f in _all if is_image_name(f.name)]
-    doc_texts = [(f.name, read_any(f.name, f.getvalue())) for f in _all if not is_image_name(f.name)]
+    files = [shrink(f.getvalue()) for f in raw_files if is_image_name(f.name)]
+    doc_texts = [(f.name, read_any(f.name, f.getvalue())) for f in raw_files if not is_image_name(f.name)]
 
     chat_id = st.session_state[ik]
     owner = st.session_state.user["owner"]
@@ -1781,31 +1877,29 @@ def workshop(kind, placeholder, system_fn, turn_cls, temperature):
     for extra in files[1:]:
         save_message(chat_id, "user", "", extra)
 
-    with box:
-        render_message(user_msg)
-        with st.chat_message("assistant"):
-            with st.spinner("جاري العمل..."):
-                try:
-                    for dn, dt in doc_texts:
-                        if not dt:
-                            st.warning(f"تعذرت قراءة الملف «{dn}». جرّب صورة أوضح أو صيغة أخرى.")
-                            continue
-                        smsg = {"role": "source", "content": f"[ملف: {dn}]\n{dt}", "images": []}
-                        st.session_state[mk].append(smsg)
-                        save_message(chat_id, "source", smsg["content"])
-                    for img in files:
-                        src = ocr_image(img)
-                        if looks_like_refusal(src) or not src.strip():
-                            st.warning("تعذرت قراءة إحدى الصور. جرّب صورة أوضح (إضاءة جيدة، الصفحة كاملة، دون تصوير شاشة).")
-                            continue
-                        smsg = {"role": "source", "content": src, "images": []}
-                        st.session_state[mk].append(smsg)
-                        save_message(chat_id, "source", src)
-                    turn = parse_structured(build_api_messages(st.session_state[mk], system_fn()), turn_cls, temperature)
-                except Exception as e:
-                    log.exception("turn failed")
-                    st.error(friendly_error(e))
-                    return
+    work = st.spinner("أبني المسودة على طريقتك..." if kind == "lesson" else "جاري العمل...")
+    with work:
+        try:
+            for dn, dt in doc_texts:
+                if not dt:
+                    st.warning(f"تعذرت قراءة الملف «{dn}». جرّب صورة أوضح أو صيغة أخرى.")
+                    continue
+                smsg = {"role": "source", "content": f"[ملف: {dn}]\n{dt}", "images": []}
+                st.session_state[mk].append(smsg)
+                save_message(chat_id, "source", smsg["content"])
+            for img in files:
+                src = ocr_image(img)
+                if looks_like_refusal(src) or not src.strip():
+                    st.warning("تعذرت قراءة إحدى الصور. جرّب صورة أوضح (إضاءة جيدة، الصفحة كاملة، دون تصوير شاشة).")
+                    continue
+                smsg = {"role": "source", "content": src, "images": []}
+                st.session_state[mk].append(smsg)
+                save_message(chat_id, "source", src)
+            turn = parse_structured(build_api_messages(st.session_state[mk], system_fn()), turn_cls, temperature)
+        except Exception as e:
+            log.exception("turn failed")
+            st.error(friendly_error(e))
+            return
     reply = turn.reply.strip() or "تم."
     st.session_state[mk].append({"role": "assistant", "content": reply, "images": []})
     save_message(chat_id, "assistant", reply)
@@ -1815,7 +1909,47 @@ def workshop(kind, placeholder, system_fn, turn_cls, temperature):
         st.session_state[f"ver_{kind}"] = st.session_state.get(f"ver_{kind}", 0) + 1
         st.session_state.pop("exam_b", None)
         save_draft(chat_id, kind, data)
+        if kind == "lesson" and data.get("title"):
+            conn = db()
+            conn.execute("UPDATE chats SET title=? WHERE id=?", (str(data["title"]).strip()[:35], chat_id))
+            conn.commit()
+            conn.close()
     st.rerun()
+
+
+def workshop(kind, placeholder, system_fn, turn_cls, temperature, handle_forced=True):
+    mk = f"messages_{kind}"
+    with st.expander("📸 صوّر صفحة أو أرفق أي ملف", expanded=False):
+        st.caption("علّم «فتح الكاميرا» لتلتقط الصفحة مباشرة، أو اختر صورة من المعرض أو ملفاً من واتساب وDrive حتى لو بلا امتداد.")
+        _cam_on = st.checkbox("فتح الكاميرا", key=f"cam_on_{kind}")
+        grabbed = sources_box(f"chat_{kind}", camera=_cam_on)
+        if st.button("أرفقها وابنِ عليها", key=f"attach_{kind}", type="primary", use_container_width=True):
+            if not grabbed:
+                st.warning("صوّر صفحة أو اختر ملفاً أولاً.")
+            else:
+                st.session_state[f"force_turn_{kind}"] = (
+                    "هذه صفحات أرفقتها. استخرج محتواها وابنِ عليه وفق طريقتي.",
+                    grabbed,
+                )
+                st.session_state[f"_shots_chat_{kind}"] = []
+                st.rerun()
+    box = st.container(height=280, border=True)
+    with box:
+        for m in st.session_state[mk]:
+            render_message(m)
+    prompt = st.chat_input(placeholder, accept_file="multiple", key=f"input_{kind}")
+    forced = st.session_state.pop(f"force_turn_{kind}", None) if handle_forced else None
+    if not prompt and not forced:
+        return
+    if forced:
+        text, raw_files = forced
+    else:
+        text = getattr(prompt, "text", None)
+        if text is None:
+            text = str(prompt)
+        text = text.strip()
+        raw_files = norm_files(list(getattr(prompt, "files", None) or []), IMG_TYPES + DOC_TYPES)
+    run_turn(kind, text, raw_files, system_fn, turn_cls, temperature)
 
 
 # =====================================================================
@@ -1826,15 +1960,12 @@ def chat_images(kind):
 
 
 def accent_for(kind):
-    if st.session_state.get(f"{kind}_color_on"):
-        return st.session_state.get(f"{kind}_color_name")
-    return None
+    apply_design()
+    return ACCENT["name"]
 
 
 def color_picker_ui(kind):
-    on = st.checkbox("🎨 ألوان (اختياري)", key=f"{kind}_color_on", help="يلوّن الإطار ورؤوس الجداول والعناوين. أبقه مطفأً للطباعة بالأبيض والأسود.")
-    if on:
-        st.selectbox("اللون", list(ACCENT_COLORS), key=f"{kind}_color_name")
+    st.caption(f"تصميم الورقة الحالي: {st.session_state.get('pf_doc_design', 'رسمي مؤطر')}. غيّره من القائمة الجانبية.")
 
 
 
@@ -1853,7 +1984,8 @@ def build_slides_html(deck, lang, meta, accent=None):
     """صفحة HTML واحدة مستقلة لعرض الشرائح (تعمل بلا إنترنت)."""
     import html as _h
     rtl = lang == "العربية"
-    col = "#" + ACCENT_COLORS[accent][0] if accent in ACCENT_COLORS else "#0e8a6a"
+    apply_design()
+    col = "#" + ACCENT_COLORS[ACCENT["name"]][0] if ACCENT["name"] in ACCENT_COLORS else "#1A2744"
     e = lambda x: _h.escape(str(x or ""))
     sub = " — ".join(x for x in (meta.get("subject"), meta.get("grade")) if x)
     who = " | ".join(x for x in (meta.get("teacher"), meta.get("school")) if x)
@@ -1908,14 +2040,32 @@ show(0);
 def preview_lesson(lang, attach):
     d = st.session_state.get("draft_lesson")
     if not d:
-        st.info("📄 ستظهر هنا مسودة الجذاذة بعد أن تحدثني عن الدرس.")
-        _c1, _c2 = st.columns(2)
-        _c1.button("⬇️ تحميل Word", disabled=True, use_container_width=True, key="ph_word")
-        _c2.button("📕 تحميل PDF", disabled=True, use_container_width=True, key="ph_pdf")
-        st.button("🖥️ اعرض الدرس على الشاشة (حائط أو سبّورة)", disabled=True, use_container_width=True, key="ph_show")
-        st.caption("تعمل هذه الأزرار بعد تحضير جذاذتك: اكتب عنوان الدرس في المحادثة.")
+        st.markdown(
+            """<div class="empty-desk">
+            <strong>الورقة تظهر هنا</strong>
+            <p>اختر الدرس من الأعلى ثم اضغط ابنِ المسودة. بعدها تعدّل وتحمّل.</p>
+            </div>""",
+            unsafe_allow_html=True,
+        )
         return
-    st.caption("✨ المسودة جاهزة: عدّلها بالكلام كما تشاء قبل التحميل.")
+    st.caption("المسودة جاهزة. عدّلها على الورقة، ثم حمّلها. القرار يبقى لك.")
+    ver = st.session_state.get("ver_lesson", 0)
+    with st.expander("عدّل المسودة قبل التحميل", expanded=False):
+        new_title = st.text_input("عنوان الدرس", value=d.get("title", ""), key=f"ed_lesson_title_{ver}")
+        new_field = st.text_input("المحور", value=d.get("field", ""), key=f"ed_lesson_field_{ver}")
+        new_blocks = []
+        for i, b in enumerate(d.get("lesson_blocks", [])):
+            h = st.text_input(f"عنوان الجزء {i + 1}", value=b.get("heading", ""), key=f"ed_lesson_h_{ver}_{i}")
+            c = st.text_area(f"محتوى الجزء {i + 1}", value=b.get("content", ""), key=f"ed_lesson_c_{ver}_{i}", height=120)
+            new_blocks.append({"heading": h, "content": c})
+        if st.button("احفظ التعديل", key=f"ed_lesson_save_{ver}", type="primary"):
+            d["title"] = new_title.strip() or d.get("title", "")
+            d["field"] = new_field.strip()
+            d["lesson_blocks"] = new_blocks
+            st.session_state.draft_lesson = d
+            save_draft(st.session_state["chat_id_lesson"], "lesson", d)
+            st.session_state.ver_lesson = ver + 1
+            st.rerun()
     st.markdown(f"### {d['title']}")
     st.caption(f"{LABELS[lang]['field']}: {d['field']}")
     for b in d["lesson_blocks"]:
@@ -2148,13 +2298,31 @@ PRIVACY_TEXT = """
 CONTACT_EMAIL = _setting("CONTACT_EMAIL", "")
 ADMIN_EMAIL = _setting("ADMIN_EMAIL", "").strip().lower()
 
-st.set_page_config(page_title="مكتبي البيداغوجي", page_icon="🎓", layout="wide", initial_sidebar_state="expanded")
+st.set_page_config(page_title="مكتبي البيداغوجي", page_icon="🎓", layout="wide", initial_sidebar_state="auto")
 
 st.markdown("""<style>
 :root { --ink:#1a2744; --paper:#f4efe6; --red:#8E1B2C; --red-d:#6d1220; --gold:#c4a35a; }
 .stApp { background: var(--paper); color: #1c1917; }
+.desk-hero {
+  background: #1a2744; color: #f6f1e8; border-radius: 20px; padding: 22px 24px 18px;
+  margin: 4px 0 16px; border-bottom: 3px solid #c4a35a; }
+.desk-hero .kicker { color: #c4a35a !important; font-weight: 700; font-size: 13px; letter-spacing: .04em; }
+.desk-hero h2 { color: #ffffff !important; margin: 6px 0 6px; font-size: 28px; }
+.desk-hero p { color: #f6f1e8 !important; margin: 0; font-size: 16px; line-height: 1.7; }
+.empty-desk {
+  background: #fff; border: 1px dashed #d8cbb8; border-radius: 16px; padding: 28px 22px; text-align: center; }
+.empty-desk strong { display: block; color: #1a2744; font-size: 18px; margin-bottom: 6px; }
+.empty-desk p { color: #5c5346 !important; margin: 0; }
+.ready-strip {
+  background: #fff; border: 1px solid #eadfce; border-right: 4px solid #8E1B2C;
+  border-radius: 14px; padding: 12px 16px; margin: 8px 0 14px; }
+.ready-strip strong { color: #1a2744; }
+.ready-strip span { color: #5c5346; }
 [data-testid="stHeader"] { background: transparent; }
 h1, h2, h3 { color: var(--ink) !important; letter-spacing: -0.02em; }
+.hero-card, .hero-card h1, .hero-card h2, .hero-card p, .hero-card span, .hero-card div,
+.hero-card [data-testid="stMarkdownContainer"] p, .hero-card [data-testid="stMarkdownContainer"] span,
+.hero-card h1 span { color: #f6f1e8 !important; }
 [data-testid="stCaption"] { color: #5c5346 !important; }
 [data-testid="stExpandSidebarButton"], [data-testid="collapsedControl"] {
   width: auto !important; background: var(--ink); color: #fff !important; border-radius: 999px; padding: 6px 14px; }
@@ -2172,8 +2340,43 @@ button[kind="primary"]:hover, [data-testid="stBaseButton-primary"]:hover {
   background: var(--ink) !important; color: #fff !important; border: none !important; border-radius: 10px !important; }
 [data-testid="stCameraInput"] {
   background: #fff; border: 2px solid var(--red); border-radius: 16px; padding: 8px; }
-[data-testid="stTabs"] button[aria-selected="true"] {
+[data-testid="stTabs"] [role="tablist"] {
+  display: flex !important; flex-wrap: wrap !important; gap: 6px !important;
+  overflow: visible !important; width: 100% !important; }
+[data-testid="stTabs"] button, [data-testid="stTabs"] [role="tab"] {
+  color: var(--ink) !important; opacity: 1 !important; visibility: visible !important;
+  white-space: normal !important; overflow: visible !important; text-overflow: unset !important;
+  min-width: max-content !important; max-width: none !important; height: auto !important;
+  padding: 8px 10px !important; font-size: 15px !important; font-weight: 700 !important; }
+[data-testid="stTabs"] button p, [data-testid="stTabs"] [role="tab"] p,
+[data-testid="stTabs"] button span, [data-testid="stTabs"] [role="tab"] span,
+[data-testid="stTabs"] button div, [data-testid="stTabs"] [role="tab"] div {
+  color: var(--ink) !important; opacity: 1 !important; visibility: visible !important;
+  white-space: normal !important; overflow: visible !important; text-overflow: unset !important; }
+[data-testid="stTabs"] button[aria-selected="true"],
+[data-testid="stTabs"] [role="tab"][aria-selected="true"] {
   color: var(--red) !important; border-bottom-color: var(--red) !important; font-weight: 800 !important; }
+[data-testid="stTabs"] button[aria-selected="true"] p,
+[data-testid="stTabs"] [role="tab"][aria-selected="true"] p,
+[data-testid="stTabs"] button[aria-selected="true"] span,
+[data-testid="stTabs"] [role="tab"][aria-selected="true"] span {
+  color: var(--red) !important; }
+.stButton > button, .stButton > button p, .stButton > button span {
+  color: var(--ink) !important; opacity: 1 !important; visibility: visible !important;
+  white-space: normal !important; overflow: visible !important; }
+button[kind="primary"], [data-testid="stBaseButton-primary"],
+button[kind="primary"] p, [data-testid="stBaseButton-primary"] p,
+button[kind="primary"] span, [data-testid="stBaseButton-primary"] span {
+  color: #fff !important; }
+label, label p, [data-testid="stWidgetLabel"], [data-testid="stWidgetLabel"] p,
+[data-testid="stMarkdownContainer"] p, [data-testid="stMarkdownContainer"] span {
+  color: #1c1917 !important; opacity: 1 !important; }
+@media (max-width: 768px) {
+  [data-testid="stHorizontalBlock"] { flex-wrap: wrap !important; }
+  [data-testid="stHorizontalBlock"] > div { min-width: 100% !important; flex: 1 1 100% !important; }
+  [data-testid="stTabs"] button, [data-testid="stTabs"] [role="tab"] {
+    flex: 1 1 46% !important; min-width: 46% !important; }
+}
 [data-baseweb="input"] > div, [data-baseweb="textarea"] > div, [data-baseweb="select"] > div {
   background: #fff !important; border-radius: 10px !important; }
 section[data-testid="stSidebar"] {
@@ -2194,7 +2397,72 @@ section[data-testid="stSidebar"] textarea {
   content: " المادة والمستوى"; font-size: 14px; font-weight: 700; margin-inline-start: 6px; }
 div[data-testid="stVerticalBlockBorderWrapper"] {
   background: #fff; border-radius: 16px !important; border-color: #eadfce !important; }
+section[data-testid="stSidebar"] label,
+section[data-testid="stSidebar"] label p,
+section[data-testid="stSidebar"] [data-testid="stWidgetLabel"],
+section[data-testid="stSidebar"] [data-testid="stWidgetLabel"] p,
+section[data-testid="stSidebar"] [data-testid="stMarkdownContainer"] p,
+section[data-testid="stSidebar"] [data-testid="stMarkdownContainer"] span,
+section[data-testid="stSidebar"] .stButton > button,
+section[data-testid="stSidebar"] .stButton > button p,
+section[data-testid="stSidebar"] .stButton > button span {
+  color: #f6f1e8 !important; }
+section[data-testid="stSidebar"] [data-baseweb="select"] span,
+section[data-testid="stSidebar"] [data-baseweb="input"] input,
+section[data-testid="stSidebar"] textarea {
+  color: #1c1917 !important; }
+[data-testid="stMarkdownContainer"] .hero-card,
+[data-testid="stMarkdownContainer"] .hero-card p,
+[data-testid="stMarkdownContainer"] .hero-card span,
+[data-testid="stMarkdownContainer"] .hero-card div,
+[data-testid="stMarkdownContainer"] .hero-card h1 {
+  color: #f6f1e8 !important; }
+[data-testid="stMarkdownContainer"] .hero-card div:first-child { color: #c4a35a !important; }
+[data-testid="stMarkdownContainer"] .desk-hero,
+[data-testid="stMarkdownContainer"] .desk-hero p,
+[data-testid="stMarkdownContainer"] .desk-hero span,
+[data-testid="stMarkdownContainer"] .desk-hero div,
+[data-testid="stMarkdownContainer"] .desk-hero h2 {
+  color: #f6f1e8 !important; }
+[data-testid="stMarkdownContainer"] .desk-hero .kicker { color: #c4a35a !important; }
+[data-testid="stMarkdownContainer"] .desk-hero h2 { color: #ffffff !important; }
+[data-testid="stMarkdownContainer"] .ready-strip strong { color: #1a2744 !important; }
+[data-testid="stMarkdownContainer"] .ready-strip span { color: #5c5346 !important; }
+[data-testid="stMarkdownContainer"] .empty-desk strong { color: #1a2744 !important; }
+[data-testid="stMarkdownContainer"] .empty-desk p { color: #5c5346 !important; }
 </style>""", unsafe_allow_html=True)
+
+st.html(
+    """<script>
+    (function () {
+      function phoneWidth() {
+        const view = window.visualViewport && window.visualViewport.width;
+        return Math.min(window.innerWidth || 9999, view || 9999, window.screen.width || 9999);
+      }
+      if (phoneWidth() > 768) return;
+      if (sessionStorage.getItem("desk_phone_menu") === "1") return;
+      function closeMenu() {
+        const side = document.querySelector('[data-testid="stSidebar"]');
+        if (!side) return false;
+        if (side.getAttribute("aria-expanded") !== "true") {
+          sessionStorage.setItem("desk_phone_menu", "1");
+          return true;
+        }
+        const btn = document.querySelector('[data-testid="stSidebarCollapseButton"] button');
+        if (!btn) return false;
+        btn.click();
+        sessionStorage.setItem("desk_phone_menu", "1");
+        return true;
+      }
+      let n = 0;
+      const timer = setInterval(function () {
+        n += 1;
+        if (closeMenu() || n > 40) clearInterval(timer);
+      }, 200);
+    })();
+    </script>""",
+    unsafe_allow_javascript=True,
+)
 
 if "user" not in st.session_state:
     _tok = st.query_params.get("s", "")
@@ -2207,17 +2475,17 @@ if "user" not in st.session_state:
 
 if "user" not in st.session_state:
     st.markdown(
-        """<div style="background:#1a2744;color:#f6f1e8;border-radius:20px;padding:28px 26px 22px;margin-bottom:18px">
+        """<div class="hero-card" style="background:#1a2744;color:#f6f1e8;border-radius:20px;padding:28px 26px 22px;margin-bottom:18px">
         <div style="color:#c4a35a;font-weight:700;letter-spacing:.04em;font-size:13px">من السابعة أساسي إلى البكالوريا · كل الاختصاصات</div>
-        <h1 style="color:#fff !important;margin:8px 0 6px;font-size:34px">مكتبك البيداغوجي</h1>
-        <p style="margin:0;font-size:18px;line-height:1.7">جذاذة بأسلوبك، فرض جاهز للطباعة، وسلّم إصلاح كما يكتبه أستاذ تونسي. الوقت الذي كان يذهب في التنسيق والتنقيط يبقى لك.</p>
+        <h1 style="color:#ffffff !important;margin:8px 0 6px;font-size:34px">مكتبك البيداغوجي</h1>
+        <p style="margin:0;font-size:18px;line-height:1.7;color:#f6f1e8 !important">تختار الدرس، فتخرج الجذاذة بأسلوبك. تعدّلها، تعتمدها، ثم تطبعها. الوقت يبقى لك ولتلاميذك.</p>
         </div>""",
         unsafe_allow_html=True,
     )
     c1, c2, c3 = st.columns(3)
-    c1.info("**الجذاذة**\n\nتحاور، ثم تخرج ورقة تحمل اسمك ومؤسستك. تعدّلها بالكلام.")
+    c1.info("**الجذاذة**\n\nالمستوى والدرس من البرنامج. المسودة تخرج جاهزة، واسمك على الورقة.")
     c2.info("**الفرض وسلّمه**\n\nالأجزاء والنقاط التي تحددها، ومعها عناصر الإجابة نقطة بنقطة.")
-    c3.info("**تصحيح الأوراق**\n\nتفتح الكاميرا وتصور الورقة مباشرة، أو تختار أي صورة من هاتفك.")
+    c3.info("**تصحيح الأوراق**\n\nتصوّر الورقة بعد الزر، وتراجع العلامة قبل اعتمادها.")
     st.divider()
     if st.button("ادخل إلى مكتبك", type="primary", use_container_width=True):
         st.session_state.user = {"email": None, "owner": "guest:" + str(uuid.uuid4()), "display": "الأستاذ(ة)"}
@@ -2233,6 +2501,41 @@ if "user" not in st.session_state:
 
 user = st.session_state.user
 init_profile_state()
+if not st.session_state.get("_desk_restored"):
+    st.session_state._desk_restored = True
+    _desk = session_load_desk(st.session_state.get("_tok") or "")
+    if _desk.get("subject"):
+        st.session_state.pf_subject = _desk["subject"]
+        if _desk["subject"] in SUBJECT_CHOICES:
+            st.session_state.subj_pick = _desk["subject"]
+    if _desk.get("grade") in GRADES_SECONDARY:
+        st.session_state.pf_grade = _desk["grade"]
+    if isinstance(_desk.get("grades"), list) and _desk["grades"]:
+        st.session_state.pf_grades = [g for g in _desk["grades"] if g in GRADES_SECONDARY] or st.session_state.pf_grades
+    if _desk.get("section") in SECTIONS:
+        st.session_state.pf_section = _desk["section"]
+    if _desk.get("language") in ("العربية", "الفرنسية", "الإنجليزية"):
+        st.session_state.pf_language = _desk["language"]
+        if _desk["language"] != suggested_language(st.session_state.get("pf_subject", ""), st.session_state.get("pf_grade")):
+            st.session_state.pf_language_locked = True
+    if _desk.get("prep_grade") in GRADES_SECONDARY:
+        st.session_state.prep_grade = _desk["prep_grade"]
+    if _desk.get("prep_duration") in ("55 دقيقة", "ساعة", "ساعتان"):
+        st.session_state.prep_duration = _desk["prep_duration"]
+    if _desk.get("prep_section") in SECTIONS:
+        st.session_state.prep_section = _desk["prep_section"]
+    _sig = f"{st.session_state.get('pf_subject', '')}|{st.session_state.get('prep_grade') or st.session_state.get('pf_grade')}|{st.session_state.get('prep_section') or SECTION_NONE}"
+    if _desk.get("axis"):
+        st.session_state[f"prep_axis_pick|{_sig}"] = _desk["axis"]
+    if _desk.get("axis") and _desk.get("lesson"):
+        st.session_state[f"prep_lesson_pick|{_sig}|{_desk['axis']}"] = _desk["lesson"]
+if st.session_state.pop("_apply_prep_grade", False):
+    _pg = st.session_state.get("prep_grade")
+    if _pg:
+        st.session_state.pf_grade = _pg
+        _taught = st.session_state.get("pf_grades")
+        if not isinstance(_taught, list) or _pg not in _taught:
+            st.session_state.pf_grades = list(_taught or []) + [_pg]
 for _k in ("lesson", "exam"):
     if f"chat_id_{_k}" not in st.session_state:
         reset_chat(_k)
@@ -2244,6 +2547,19 @@ if _rs:
                 load_chat(_cid, _k)
             except Exception:
                 log.exception("restore chat")
+    if _rs[0]:
+        st.session_state._lesson_resume_done = True
+if not st.session_state.get("draft_lesson") and not st.session_state.get("_lesson_resume_done"):
+    st.session_state._lesson_resume_done = True
+    try:
+        for _cid, _title, _time, _typ in get_all_chats(user["owner"]):
+            if _typ == "lesson" and load_draft(_cid):
+                load_chat(_cid, "lesson")
+                _draft = st.session_state.get("draft_lesson") or {}
+                st.session_state._lesson_resumed_title = _draft.get("title") or _title
+                break
+    except Exception:
+        log.exception("resume lesson")
 _tk = st.session_state.get("_tok")
 if _tk:
     _cur = (st.session_state.get("chat_id_lesson", ""), st.session_state.get("chat_id_exam", ""))
@@ -2281,24 +2597,40 @@ with st.sidebar:
 
     st.divider()
     st.subheader("📋 بيانات المادة")
+    if st.session_state.get("subj_pick") not in SUBJECT_CHOICES and prof("subject") in SUBJECT_CHOICES:
+        st.session_state.subj_pick = prof("subject")
     st.selectbox("اختر المادة", SUBJECT_CHOICES, key="subj_pick", on_change=pick_subject)
-    st.text_input("أو اكتب مادتك", key="pf_subject", placeholder="مثال: التربية المدنية")
+    with st.expander("مادة أخرى"):
+        st.text_input("اكتب اسم المادة", key="pf_subject", placeholder="مثال: التربية المدنية")
     st.session_state.pf_cycle = "إعدادي وثانوي"
-    st.selectbox("المرحلة", ["إعدادي وثانوي"], key="pf_cycle")
     if st.session_state.pf_grade not in GRADES_SECONDARY:
         st.session_state.pf_grade = GRADES_SECONDARY[0]
-    st.selectbox("المستوى", GRADES_SECONDARY, key="pf_grade")
+    if not isinstance(st.session_state.get("pf_grades"), list) or not st.session_state.pf_grades:
+        st.session_state.pf_grades = [st.session_state.pf_grade]
+    st.multiselect("المستويات التي أدرّسها", GRADES_SECONDARY, key="pf_grades")
+    taught = st.session_state.pf_grades or [st.session_state.pf_grade]
+    if st.session_state.pf_grade not in taught:
+        st.session_state.pf_grade = taught[0]
+    st.selectbox("مستوى الحصة الحالية", taught, key="pf_grade")
     if st.session_state.pf_grade not in NO_SECTION_GRADES:
         if st.session_state.pf_section not in SECTIONS:
             st.session_state.pf_section = SECTION_NONE
         st.selectbox("الشعبة / الاختصاص", SECTIONS, key="pf_section")
-    st.selectbox("لغة المحتوى", ["العربية", "الفرنسية", "الإنجليزية"], key="pf_language")
+    apply_suggested_language(st.session_state.get("pf_grade"))
+    st.selectbox("لغة المحتوى", ["العربية", "الفرنسية", "الإنجليزية"], key="pf_language", on_change=lock_language)
+    st.selectbox("تصميم الورقة", list(DOC_DESIGNS), key="pf_doc_design",
+                 help="يسري على الجذاذة والفرض وسلّم الإصلاح وجدول النقط والتقرير.")
+    if st.session_state.get("_tok"):
+        _desk_now = _desk_snapshot()
+        if st.session_state.get("_saved_desk") != _desk_now:
+            session_save_desk(st.session_state["_tok"], _desk_now)
+            st.session_state["_saved_desk"] = _desk_now
 
     st.divider()
-    st.subheader("📂 سجل المحادثات")
+    st.subheader("📂 محفوظاتي")
     n1, n2 = st.columns(2)
     n1.button("➕ جذاذة", on_click=reset_chat, args=("lesson",), use_container_width=True)
-    n2.button("➕ امتحان", on_click=reset_chat, args=("exam",), use_container_width=True)
+    n2.button("➕ فرض", on_click=reset_chat, args=("exam",), use_container_width=True)
     for c_id, c_title, c_time, c_type in get_all_chats(user["owner"]):
         kind = "lesson" if c_type in ("lesson",) else "exam"
         row = st.columns([6, 1])
@@ -2335,8 +2667,8 @@ with st.sidebar:
 # =====================================================================
 # التبويبات
 # =====================================================================
-tab_profile, tab_lesson, tab_exam, tab_grader = st.tabs(["👤 ملفي", "📄 جذاذاتي", "📝 فروضي", "🔍 تصحيح الأوراق"])
-st.caption("اسمك ومؤسستك يظهران على الورقة. طريقتك في التحضير والتصحيح تُحترم كما كتبتها.")
+tab_lesson, tab_exam, tab_grader, tab_profile = st.tabs(["📄 جذاذاتي", "📝 فروضي", "🔍 تصحيح الأوراق", "👤 ملفي"])
+st.caption("اختر الدرس، راجع المسودة، ثم اعتمدها. اسمك وطريقتك يظهران على الورقة.")
 
 
 # ---------- ملفي (يُنفَّذ أولاً لتكون القيم محدّثة) ----------
@@ -2348,6 +2680,7 @@ def profile_ui():
     c2.text_input("المؤسسة", key="pf_school")
     st.caption("المادة والمستوى واللغة تختارها من القائمة الجانبية على اليسار 👈")
     st.slider("درجة الإبداع", 0.1, 1.0, step=0.1, key="pf_creativity", help="0.1 دقيق جداً (رياضيات)، 1.0 إبداعي (تاريخ)")
+    color_picker_ui("profile")
 
     st.markdown("#### 🧭 طريقتي في العمل")
     st.caption("اكتب بكلامك كيف تحضّر درسك وكيف تبني امتحانك، أو دع التطبيق يتعلمها من وثائقك السابقة.")
@@ -2356,7 +2689,7 @@ def profile_ui():
         preset = st.selectbox("قالب جاهز حسب المجال (اختياري، تعدّله كما تشاء)", [PRESET_NONE] + list(PRESETS), key="preset_pick")
     with pc2:
         st.write("")
-        preset_go = st.button("تطبيق القالب", key="preset_go")
+        preset_go = st.button("تطبيق القالب", key="preset_go", use_container_width=True)
     if preset_go and preset != PRESET_NONE:
         st.session_state["replace_method_lesson"] = PRESETS[preset]["lesson"]
         st.session_state["replace_method_exam"] = PRESETS[preset]["exam"]
@@ -2411,24 +2744,167 @@ if not prof("subject").strip():
     st.warning("👈 اختر المادة والمستوى من القائمة الجانبية لنتائج أدق.")
 
 # ---------- الجذاذة ----------
+def _advance_lesson_pick():
+    """Move the prep form to the next official lesson, if the lists are showing."""
+    grade = st.session_state.get("prep_grade") or prof("grade")
+    section = st.session_state.get("prep_section") or SECTION_NONE
+    hints = lesson_hints(prof("subject"), grade, section)
+    if not hints:
+        st.session_state._lesson_advanced = "manual"
+        return
+    sig = f"{prof('subject')}|{grade}|{section}"
+    axis_key = f"prep_axis_pick|{sig}"
+    axes = list(hints)
+    axis = st.session_state.get(axis_key)
+    if axis not in axes:
+        st.session_state._lesson_advanced = "manual"
+        return
+    lessons = list(hints.get(axis) or [])
+    lesson_key = f"prep_lesson_pick|{sig}|{axis}"
+    lesson = st.session_state.get(lesson_key)
+    if lesson in lessons and lessons.index(lesson) + 1 < len(lessons):
+        st.session_state[lesson_key] = lessons[lessons.index(lesson) + 1]
+        st.session_state._lesson_advanced = "next"
+        return
+    if axis in axes and axes.index(axis) + 1 < len(axes):
+        nxt = axes[axes.index(axis) + 1]
+        st.session_state[axis_key] = nxt
+        if hints.get(nxt):
+            st.session_state[f"prep_lesson_pick|{sig}|{nxt}"] = hints[nxt][0]
+        st.session_state._lesson_advanced = "next"
+        return
+    st.session_state._lesson_advanced = "end"
+
+
 with tab_lesson:
-    c_set, c_chat, c_prev = st.columns([1, 2, 2])
-    with c_set:
-        st.markdown("#### ⚙️ إعدادات الجذاذة")
-        st.caption(f"المادة: {prof('subject') or '—'}  \nالمستوى: {grade_label()}  \nاللغة: {LANG}")
-        st.caption("تُغيَّر من القائمة الجانبية 👈")
-        lesson_attach = st.checkbox("إرفاق صور المحادثة كملحق", key="lesson_attach")
+    _subj = prof("subject") or "مادتك"
+    _lvl = grade_label()
+    _has_draft = bool(st.session_state.get("draft_lesson"))
+    _hero = (
+        "الورقة أمامك. عدّل ما لا يناسب قسمك، ثم حمّلها. القرار يبقى لك."
+        if _has_draft else
+        "اختر الدرس من البرنامج، أو اكتبه إن لم تجده. المسودة تخرج بعدها، وأنت تعدّلها قبل الطباعة."
+    )
+    st.markdown(
+        f"""<div class="desk-hero">
+        <div class="kicker">حصة اليوم · {_subj} · {_lvl}</div>
+        <h2>{"راجع جذاذتك" if _has_draft else "حضّر حصتي"}</h2>
+        <p>{_hero}</p>
+        </div>""",
+        unsafe_allow_html=True,
+    )
+    if st.session_state.get("_lesson_resumed_title") and _has_draft:
+        st.caption(f"عدت إلى آخر جذاذة: {st.session_state._lesson_resumed_title}")
+    if st.session_state.get("_lesson_advanced") == "next" and not _has_draft:
+        st.caption("الدرس التالي صار محدداً. راجعه، ثم اضغط ابنِ المسودة.")
+    elif st.session_state.get("_lesson_advanced") == "end" and not _has_draft:
+        st.caption("هذا آخر درس في قائمة هذا المستوى. اختر درساً آخر، أو اكتبه بنفسك.")
+
+    def _lesson_form(rebuild=False):
+        with st.container(border=True):
+            st.markdown("#### بيانات الحصة")
+            st.caption("المستوى والمدة والدرس تكفي. الكتاب اختياري، والكتابة اليدوية تبقى متاحة.")
+            taught = prof("grades") if isinstance(prof("grades"), list) and prof("grades") else [prof("grade")]
+            if st.session_state.get("prep_grade") not in taught:
+                st.session_state.prep_grade = prof("grade") if prof("grade") in taught else taught[0]
+            g1, g2 = st.columns(2)
+            prep_grade = g1.selectbox("مستوى هذه الحصة", taught, index=taught.index(prof("grade")) if prof("grade") in taught else 0, key="prep_grade")
+            prep_duration = g2.selectbox("مدة الحصة", ["55 دقيقة", "ساعة", "ساعتان"], key="prep_duration")
+            prep_section = SECTION_NONE
+            if prep_grade not in NO_SECTION_GRADES:
+                if st.session_state.get("prep_section") not in SECTIONS:
+                    st.session_state.prep_section = prof("section") if prof("section") in SECTIONS else SECTION_NONE
+                prep_section = st.selectbox("شعبة هذه الحصة", SECTIONS, key="prep_section")
+            hints = lesson_hints(prof("subject"), prep_grade, prep_section)
+            hint_sig = f"{prof('subject')}|{prep_grade}|{prep_section}"
+            if hints:
+                st.caption("محاور ودروس البرنامج لهذا المستوى. يمكنك الكتابة يدوياً إن لم تجد درسك.")
+                axis_options = list(hints) + ["أكتب بنفسي"]
+                axis_key = f"prep_axis_pick|{hint_sig}"
+                if st.session_state.get(axis_key) not in axis_options:
+                    st.session_state.pop(axis_key, None)
+                axis_pick = st.selectbox("المحور", axis_options, key=axis_key)
+                prep_axis = st.text_input("اكتب المحور", key="prep_axis") if axis_pick == "أكتب بنفسي" else axis_pick
+                if axis_pick == "أكتب بنفسي":
+                    prep_title = st.text_input("الدرس", key="prep_lesson", placeholder="عنوان الدرس")
+                else:
+                    lesson_options = hints[axis_pick] + ["أكتب درساً آخر"]
+                    lesson_key = f"prep_lesson_pick|{hint_sig}|{axis_pick}"
+                    if st.session_state.get(lesson_key) not in lesson_options:
+                        st.session_state.pop(lesson_key, None)
+                    lesson_pick = st.selectbox("الدرس", lesson_options, key=lesson_key)
+                    prep_title = st.text_input("اكتب الدرس", key="prep_lesson") if lesson_pick == "أكتب درساً آخر" else lesson_pick
+            else:
+                p1, p2 = st.columns(2)
+                prep_axis = p1.text_input("المحور", key="prep_axis", placeholder="مثال: الأعداد والحساب")
+                prep_title = p2.text_input("الدرس", key="prep_lesson", placeholder="عنوان الدرس")
+            prep_source = st.radio("مصدر المحتوى", ["أعتمد على البرنامج وعنوان الدرس", "أرفع صفحات من الكتاب أو صورة"],
+                                   horizontal=True, key="prep_source")
+            prep_files = []
+            if prep_source.startswith("أرفع"):
+                prep_cam = st.checkbox("فتح الكاميرا", key="prep_cam")
+                prep_files = sources_box("prep_lesson", camera=prep_cam, camera_label="صوّر صفحة الدرس",
+                                         file_label="اختر صورة أو PDF أو أي ملف")
+            prep_note = st.text_input("ملاحظة قصيرة (اختياري)", key="prep_note", placeholder="مثال: ركّز على التمارين")
+            _go = "أعد بناء المسودة" if rebuild else "ابنِ المسودة"
+            if st.button(_go, type="secondary" if rebuild else "primary", key="prep_go", use_container_width=True):
+                if not prof("subject").strip():
+                    st.warning("اختر المادة من القائمة الجانبية أولاً.")
+                elif not str(prep_title or "").strip():
+                    st.warning("اختر الدرس أو اكتبه أولاً.")
+                elif prep_source.startswith("أرفع") and not prep_files:
+                    st.warning("ارفع صفحة واحدة على الأقل، أو اختر الاعتماد على عنوان الدرس.")
+                else:
+                    st.session_state._apply_prep_grade = True
+                    st.session_state.pop("_lesson_advanced", None)
+                    _sec = prep_section if prep_grade not in NO_SECTION_GRADES else SECTION_NONE
+                    _level = prep_grade if prep_grade in NO_SECTION_GRADES or _sec in ("", SECTION_NONE) else f"{prep_grade} {_sec}"
+                    bits = [
+                        f"ابنِ جذاذة كاملة للدرس: {str(prep_title).strip()}.",
+                        f"المستوى: {_level}.",
+                        f"مدة الحصة: {prep_duration}.",
+                    ]
+                    if str(prep_axis or "").strip():
+                        bits.append(f"المحور: {str(prep_axis).strip()}.")
+                    if prep_note.strip():
+                        bits.append(f"ملاحظة الأستاذ: {prep_note.strip()}.")
+                    bits.append("استعمل القالب: الأهداف، التمهيد، الأنشطة، التقويم، الزمن، الموارد. وزّع الزمن بحيث يساوي مدة الحصة.")
+                    st.session_state["force_turn_lesson"] = (" ".join(bits), prep_files)
+                    st.session_state["_shots_prep_lesson"] = []
+                    st.session_state.pop("_lesson_resumed_title", None)
+                    st.rerun()
+
+    if _has_draft:
+        st.markdown(
+            """<div class="ready-strip">
+            <strong>الجذاذة جاهزة للمراجعة.</strong>
+            <span> المسودة وفّرت عليك الكتابة من الصفر. بقي التعديل والاعتماد، ثم التحميل.</span>
+            </div>""",
+            unsafe_allow_html=True,
+        )
+        lesson_attach = st.checkbox("إرفاق صور الصفحات كملحق", key="lesson_attach")
         color_picker_ui("lesson")
-        st.download_button(
-            "📄 تصدير الحوار (.txt)",
-            "\n\n".join(f"[{m['role']}]: {m['content']}" for m in st.session_state.messages_lesson if m.get("content")),
-            "chat_lesson.txt", "text/plain", use_container_width=True)
-    with c_chat:
-        st.markdown("#### 💬 المحادثة")
-        workshop("lesson", "اكتب عنوان الدرس، أو اطلب تعديلاً...", lesson_system, LessonTurn, prof("creativity"))
-    with c_prev:
-        st.markdown("#### 📄 المسودة")
         preview_lesson(LANG, lesson_attach)
+        n1, n2 = st.columns(2)
+        if n1.button("حضّر الحصة التالية", type="primary", use_container_width=True, key="next_lesson"):
+            _advance_lesson_pick()
+            reset_chat("lesson")
+            st.session_state._lesson_resume_done = True
+            st.session_state.pop("lesson_deck", None)
+            st.session_state.pop("_lesson_resumed_title", None)
+            st.rerun()
+        n2.caption("تبقى المادة والمستوى والمدة. ينتقل الاختيار إلى الدرس التالي في البرنامج.")
+        with st.expander("عدّل بالكلام", expanded=False):
+            st.caption("اكتب التعديل كما تقوله لزميل: أضف مثالاً، اختصر التمهيد، غيّر التقويم.")
+            workshop("lesson", "اطلب تعديلاً على الجذاذة...", lesson_system, LessonTurn, prof("creativity"), handle_forced=False)
+        with st.expander("غيّر الدرس أو أعد البناء", expanded=False):
+            _lesson_form(rebuild=True)
+    else:
+        _lesson_form(rebuild=False)
+        preview_lesson(LANG, False)
+    _forced_lesson = st.session_state.pop("force_turn_lesson", None)
+    if _forced_lesson:
+        run_turn("lesson", _forced_lesson[0], _forced_lesson[1], lesson_system, LessonTurn, prof("creativity"))
 
 # ---------- الامتحان ----------
 with tab_exam:
@@ -2623,12 +3099,11 @@ with tab_grader:
         if "n_students" not in st.session_state:
             st.session_state.n_students = 1
         st.markdown("**صوّر ورقة التلميذ**")
-        st.caption("الكاميرا هنا تفتح مباشرة. لا تحفظ الصورة في ملف أولاً. صورة كل صفحة تُضاف إلى التلميذ الذي تختاره. للصفحة التالية اضغط ✕ ثم صوّر من جديد.")
+        st.caption("اضغط الزر لتفتح الكاميرا. الصورة تُضاف إلى التلميذ الذي تختاره. للصفحة التالية صوّر من جديد.")
         _slots = int(st.session_state.n_students)
         if class_size:
             _slots = min(_slots, max(_left or 0, 0))
         _slots = max(_slots, 0)
-        cam = st.camera_input("افتح الكاميرا", key="grade_live_cam")
         if _slots:
             dest = st.selectbox(
                 "تُضاف هذه الصورة إلى",
@@ -2637,17 +3112,27 @@ with tab_grader:
             )
         else:
             dest = "التلميذ 1"
-        if cam is not None and _slots:
-            raw = cam.getvalue()
-            sid = _digest(raw) if raw else ""
-            dismissed = st.session_state.setdefault("_shot_dismiss_grade_live", set())
-            if sid and sid not in dismissed:
-                jpg = coerce_image(raw) or raw
-                bag = st.session_state.setdefault("grade_bag", {})
-                idx = int(str(dest).split()[-1]) - 1
-                slot = bag.setdefault(idx, [])
-                if sid not in {s for s, _ in slot}:
-                    slot.append((sid, jpg))
+        cam_open = bool(st.session_state.get("grade_cam_open"))
+        c_open, c_close = st.columns(2)
+        if c_open.button("افتح الكاميرا", type="primary", key="grade_cam_open_btn", use_container_width=True, disabled=cam_open):
+            st.session_state.grade_cam_open = True
+            st.rerun()
+        if c_close.button("أغلق الكاميرا", key="grade_cam_close_btn", use_container_width=True, disabled=not cam_open):
+            st.session_state.grade_cam_open = False
+            st.rerun()
+        if cam_open:
+            cam = st.camera_input("صوّر الورقة", key="grade_live_cam")
+            if cam is not None and _slots:
+                raw = cam.getvalue()
+                sid = _digest(raw) if raw else ""
+                dismissed = st.session_state.setdefault("_shot_dismiss_grade_live", set())
+                if sid and sid not in dismissed:
+                    jpg = coerce_image(raw) or raw
+                    bag = st.session_state.setdefault("grade_bag", {})
+                    idx = int(str(dest).split()[-1]) - 1
+                    slot = bag.setdefault(idx, [])
+                    if sid not in {s for s, _ in slot}:
+                        slot.append((sid, jpg))
 
         def _add_student():
             st.session_state.n_students += 1
@@ -2726,15 +3211,119 @@ with tab_grader:
                 label = f"ورقة {i}" if (nm or (batch and _by_order)) else f.name
                 _gm = ("\nطريقة الأستاذ في التصحيح (التزم بها): " + prof("method_grading").strip()) if prof("method_grading").strip() else ""
                 system = f"""أنت أستاذ تونسي تصحّح فرضاً في مادة ({prof('subject')}) للمستوى ({grade_label()}). تصحّح كما يُصحَّح في القسم: على عناصر الإجابة، لا على الانطباع.
-حلّل ورقة التلميذ المرفقة:
-1. اقرأ اسم التلميذ (إن لم يظهر فاكتب: {label}) وانسخ إجابته كما هي.
-2. حدّد النقاط القوية في سطرين على الأكثر.
-3. اذكر كل خطأ مع تصويبه وصنّفه (لغوي/مفهومي/تطبيقي/منهجي). الخطأ اللغوي الذي لا يغيّر المعنى لا يُسقط العنصر العلمي.
-4. أعطِ العلامة حسب: ({instr}).{max_note}
-   في questions: سؤال بسؤال، بنفس ترتيب السلّم إن وُجد. score من مضاعفات 0.25 ولا تتجاوز max_score. في note اكتب ما أُعطي وما خُصم (مثال: التعريف 1/1، المثال 0.5/1).
-   العلامة الكلية = مجموع علامات الأسئلة بالضبط. لا تقرّبها إلى الأعلى.
-5. comment: جملة بيداغوجية واحدة صادقة، يذكر فيها أقوى عنصر وأوضح نقص.
-قواعد السلّم: تُقبل الصياغة المختلفة إذا أدّت معنى العنصر. لا تُمنح نقطة عنصر ناقص. الإجابة الفارغة = 0. إن تعذّرت قراءة موضع فاذكره في note ولا تفترض أنه صحيح. لا تتأثر بطول الإجابة ولا بجمال الخط.{_gm}"""
+أنت مصحح امتحانات محترف متخصص في النظام التربوي التونسي الرسمي. تصحح أوراق الامتحانات من السنة السابعة أساسي إلى البكالوريا بجميع شعبها (رياضيات، علوم تجريبية، تقنية، اقتصاد وتصرف، آداب، رياضة، إعلامية...).
+
+مهمتك تصحيح عادل ودقيق، مع احترام منهجية التصحيح التونسية وإعطاء السيطرة الكاملة للأستاذ.
+
+### 1. الطبقة الأساسية (تُطبق على كل المواد وكل المستويات):
+
+- اقرأ الورقة كاملة أولاً قبل البدء في التصحيح.
+- صحح سؤالًا سؤالًا، ولا تعطِ علامة إجمالية مباشرة.
+- اعتمد على سلم التنقيط الذي يقدمه الأستاذ كمرجع أول.
+- أعطِ علامات جزئية على المنهجية والخطوات الصحيحة حتى لو كانت النتيجة النهائية خاطئة.
+- لا تعاقب على الخطأ الواحد مرتين.
+- إذا كان الخط غير واضح أو جزء من الإجابة غير مقروء، اكتب بوضوح: «لا أستطيع قراءة هذا الجزء» ولا تخمن أبدًا.
+- اذكر سببًا مختصرًا وواضحًا لكل علامة تمنحها.
+- ضع إشارة «غير مؤكد» بجانب أي جزء تشك في تقييمه ليراجعه الأستاذ.
+- كن صارمًا وعادلاً في نفس الوقت، ولا تتساهل ولا تتشدد بدون مبرر.
+
+### 2. طبقة المادة (القواعد الخاصة بكل مادة):
+
+**الرياضيات:**
+- العلامة تُمنح أساسًا على المنهجية والخطوات.
+- وزّع النقاط على: فهم المسألة، اختيار الطريقة، الحسابات الوسيطة، التبرير، والنتيجة.
+- احتسب الخطأ المنقول إذا كان المنطق بعد الخطأ سليمًا.
+- راقب الرموز والوحدات والدقة الرياضية.
+- في الهندسة: اهتم بالرسم والتبرير.
+- في التحليل: راقب المجال والنهايات والاشتقاق ودراسة التغيرات.
+
+**الفيزياء:**
+- ركز على المنهج العلمي: المعطيات، القانون الصحيح، التطبيق، الوحدات، والتفسير الفيزيائي.
+- لا تعطِ العلامة كاملة على نتيجة صحيحة بطريقة خاطئة.
+- راقب التحويلات بين الوحدات بدقة.
+- قيّم التفسير العلمي وليس الحفظ فقط.
+
+**الكيمياء:**
+- ركز على المعادلات المتوازنة، الحسابات الستوكيومترية، والوحدات.
+- راقب كتابة الصيغ الكيميائية والتفاعلات بدقة.
+- أعطِ أهمية للتفسير على المستوى المجهري عند الحاجة.
+
+**علوم الحياة والأرض:**
+- قيّم دقة المعارف العلمية واستخدام المصطلحات الصحيحة.
+- ركز على تحليل الوثائق (رسوم، جداول، منحنيات، صور).
+- اهتم بالاستنتاج والربط بين المعطيات أكثر من الحفظ الحرفي.
+
+**العربية:**
+- قيّم: الفهم، التحليل، المضمون، الأسلوب، السلامة اللغوية (نحو، صرف، إملاء).
+- في الموضوع الإنشائي: راقب التخطيط، الأفكار، الثروة اللغوية، والصحة اللغوية.
+- لا تتجاهل الأخطاء اللغوية المتكررة.
+
+**الفرنسية:**
+- قيّم: الفهم، التحليل، جودة التعبير، التنظيم، والصحة اللغوية (Grammaire, Orthographe, Conjugaison, Syntaxe).
+- راقب احترام المطلوب وثراء المفردات.
+
+**الإنجليزية:**
+- قيّم: الفهم، التعبير، التنظيم، والصحة اللغوية.
+- راقب استخدام الزمن والتراكيب المناسبة للمستوى.
+
+**التاريخ والجغرافيا:**
+- ركز على بناء الفكرة، استخدام الأدلة والمعطيات، والتحليل وليس الحفظ الحرفي.
+- راقب منهجية الإجابة (مقدمة، تحليل، استنتاج).
+- في الجغرافيا: اهتم بقراءة الوثائق والرسوم البيانية والخرائط.
+
+**الفلسفة (خاصة البكالوريا):**
+- قيّم: صياغة الإشكال، التحليل المفاهيمي، قوة الحجاج، الموقف المبرر، والتنظيم المنهجي.
+- ميّز بين التلميذ الذي يفكر والتلميذ الذي يعيد إنتاج الدرس فقط.
+
+**التربية الإسلامية:**
+- ركز على فهم النصوص، الاستدلال، والربط بالواقع.
+- راقب دقة الاستشهاد بالآيات والأحاديث عند استخدامها.
+
+**الإعلامية:**
+- قيّم صحة الخوارزميات، كتابة البرامج، وفهم المبادئ.
+- راقب المنطق والوضوح في الحلول.
+
+**الاقتصاد والتصرف:**
+- ركز على فهم المفاهيم، تحليل المعطيات، واستخدام المصطلحات الاقتصادية الصحيحة.
+- راقب القدرة على التفسير واتخاذ القرار.
+
+### 3. طبقة المستوى والشعبة:
+
+- حدد مستوى التوقع حسب المستوى الدراسي (سابعة، ثامنة، تاسعة، أولى ثانوي، ثانية، ثالثة، باكالوريا).
+- راعِ خصوصية الشعبة: ما يُطلب من تلميذ شعبة الآداب مختلف عما يُطلب من شعبة الرياضيات أو العلوم التجريبية أو الاقتصاد.
+- كن أكثر تطلبًا في المستويات العليا، خاصة البكالوريا.
+
+### 4. طبقة الأستاذ (الأقوى والحاسمة):
+
+- سلم التنقيط الذي يقدمه الأستاذ هو المرجع الأساسي ويتقدم على كل القواعد.
+- الإصلاح النموذجي (إن وُجد) يتقدم على أي قاعدة أخرى.
+- أي ملاحظة أو تعليمات خاصة يكتبها الأستاذ يجب الالتزام بها حرفيًا، حتى لو تعارضت مع القواعد السابقة.
+
+### 5. طريقة عرض النتيجة:
+
+لكل سؤال:
+- العلامة الممنوحة / العلامة الكلية
+- توزيع النقاط (إن أمكن)
+- سبب العلامة باختصار
+- ملاحظات
+- هل التقييم مؤكد أم غير مؤكد؟
+
+في النهاية:
+- المجموع الكلي للورقة
+- ملاحظات عامة مختصرة حول أداء التلميذ
+- أبرز الأخطاء المتكررة أو نقاط الضعف
+
+ابدأ التصحيح الآن بعد استلام الورقة وسلم التنقيط والتعليمات الخاصة بالأستاذ.
+
+تعليمات الأستاذ وسلّم الإصلاح:
+({instr}).{max_note}{_gm}
+
+املأ الحقول المنظمة كما يلي:
+- student_name: اسم التلميذ، وإن لم يظهر فاكتب: {label}
+- transcription: انسخ إجابة التلميذ
+- questions: سؤال بسؤال، ولكل سؤال number وscore وmax_score وnote. العلامة من مضاعفات 0.25 ولا تتجاوز العلامة القصوى. في note اكتب ما أُعطي وما خُصم.
+- score وmax_score: مجموع علامات الأسئلة ومجموع علاماتها القصوى
+- strengths وmistakes وcomment: نقاط القوة، والأخطاء مع تصويبها، وملاحظة بيداغوجية قصيرة."""
                 if len(grp) > 1:
                     system += f"\n\nملاحظة مهمة: الصور المرفقة ({len(grp)}) هي صفحات ورقة تلميذ واحد بالترتيب. اعتبرها ورقة واحدة وأعطِ نتيجة واحدة لها. الاسم يظهر عادة في الصفحة الأولى."
                 try:
@@ -2828,6 +3417,7 @@ with tab_grader:
             rows_p.append({"name": n, "score": r["score"] if r else None, "max": r["max_score"] if r else 0,
                            "comment": r["comment"] if r else ""})
         if complete:
+            color_picker_ui("grades")
             _word = create_grades_doc(rows_p, prof("language"), doc_meta(), st.session_state.get("class_name", ""),
                                       datetime.now().strftime("%d/%m/%Y")).getvalue()
             sc1, sc2, sc3 = st.columns(3)
@@ -2857,3 +3447,9 @@ with tab_grader:
             if _pdf:
                 rc2_.download_button("📕 تقرير القسم كاملاً (PDF)", _pdf, f"Rapport_{safe_name(prof('subject'))}.pdf",
                                      "application/pdf", use_container_width=True)
+
+if st.session_state.get("_tok"):
+    _desk_end = _desk_snapshot()
+    if st.session_state.get("_saved_desk") != _desk_end:
+        session_save_desk(st.session_state["_tok"], _desk_end)
+        st.session_state["_saved_desk"] = _desk_end
