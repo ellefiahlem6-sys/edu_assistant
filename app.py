@@ -2039,10 +2039,7 @@ def phone_shot(key):
           <button type="button" class="phone-shot-main" id="phone-shot-rear-{dom_key}">صوّر الصفحة</button>
         </div>
         <div class="paper-cam" id="paper-cam-{dom_key}" hidden>
-          <label class="paper-cam-native" id="paper-cam-native-wrap-{dom_key}">
-            افتح كاميرا الهاتف
-            <input id="paper-cam-native-input-{dom_key}" type="file" accept="image/*" capture="environment">
-          </label>
+          <label class="paper-cam-native" id="paper-cam-native-wrap-{dom_key}">افتح كاميرا الهاتف</label>
           <button type="button" class="paper-cam-side" id="paper-cam-close-{dom_key}">أغلق</button>
           <p class="paper-cam-status" id="paper-cam-status-{dom_key}">اضغط «افتح كاميرا الهاتف» وصوّر الصفحة.</p>
         </div>
@@ -2054,11 +2051,11 @@ def phone_shot(key):
           const camBox = document.getElementById("paper-cam-" + key);
           const rearBtn = document.getElementById("phone-shot-rear-" + key);
           const closeBtn = document.getElementById("paper-cam-close-" + key);
-          const nativeInput = document.getElementById("paper-cam-native-input-" + key);
+          const host = document.getElementById("paper-cam-native-wrap-" + key);
           const status = document.getElementById("paper-cam-status-" + key);
-          if (!rearBtn || !nativeInput) return;
+          if (!rearBtn || !host) return;
           function setStatus(text) {{ if (status) status.textContent = text; }}
-          function findInbox() {{
+          function realInput() {{
             const boxes = Array.from(document.querySelectorAll('[data-testid="stFileUploader"]'));
             const box = boxes.find(function (n) {{
               const wrap = n.closest('[data-testid="stElementContainer"]') || n.parentElement || n;
@@ -2067,22 +2064,27 @@ def phone_shot(key):
             }});
             return box ? box.querySelector('input[type="file"]') : null;
           }}
-          function pushBlob(fileBlob) {{
-            const input = findInbox();
-            if (!input) {{
-              setStatus("تعذر إرسال الصورة. أعد المحاولة.");
-              return;
-            }}
-            const file = new File([fileBlob], "page.jpg", {{ type: "image/jpeg" }});
-            const dt = new DataTransfer();
-            dt.items.add(file);
-            input.files = dt.files;
-            input.dispatchEvent(new Event("change", {{ bubbles: true }}));
-            setStatus("جاري حفظ الصفحة…");
+          function placeInput() {{
+            const input = realInput();
+            if (!input) return null;
+            host.appendChild(input);
+            input.setAttribute("accept", "image/*");
+            input.setAttribute("capture", "environment");
+            input.multiple = false;
+            input.style.position = "absolute";
+            input.style.inset = "0";
+            input.style.width = "100%";
+            input.style.height = "100%";
+            input.style.opacity = "0";
+            input.style.display = "block";
+            input.style.zIndex = "5";
+            input.style.cursor = "pointer";
+            return input;
           }}
           function openCam() {{
             if (openBox) openBox.hidden = true;
             if (camBox) camBox.hidden = false;
+            if (!placeInput()) setStatus("تعذر فتح الكاميرا. حدّث الصفحة ثم أعد المحاولة.");
           }}
           function closeCam() {{
             if (camBox) camBox.hidden = true;
@@ -2090,30 +2092,6 @@ def phone_shot(key):
           }}
           rearBtn.addEventListener("click", openCam);
           closeBtn && closeBtn.addEventListener("click", closeCam);
-          nativeInput.addEventListener("change", function () {{
-            const file = nativeInput.files && nativeInput.files[0];
-            if (!file) return;
-            setStatus("جاري تجهيز الصفحة…");
-            const img = new Image();
-            const url = URL.createObjectURL(file);
-            img.onload = function () {{
-              const maxSide = 1800;
-              const scale = Math.min(1, maxSide / Math.max(img.width, img.height));
-              const canvas = document.createElement("canvas");
-              canvas.width = Math.max(1, Math.round(img.width * scale));
-              canvas.height = Math.max(1, Math.round(img.height * scale));
-              canvas.getContext("2d").drawImage(img, 0, 0, canvas.width, canvas.height);
-              canvas.toBlob(function (out) {{
-                URL.revokeObjectURL(url);
-                pushBlob(out || file);
-              }}, "image/jpeg", 0.86);
-            }};
-            img.onerror = function () {{
-              URL.revokeObjectURL(url);
-              pushBlob(file);
-            }};
-            img.src = url;
-          }});
         }})();
         </script>""",
         unsafe_allow_javascript=True,
@@ -2140,24 +2118,22 @@ def gallery_box(inbox_label):
     """زرّان مثل Gemini: صور وملفات، بلا كاميرا."""
     dom = re.sub(r"[^A-Za-z0-9_-]", "_", inbox_label)
     st.html(
-        f"""<div class="gallery-pick" id="gallery-{dom}">
-          <label class="gallery-pick-btn">
+        f"""        <div class="gallery-pick" id="gallery-{dom}">
+          <label class="gallery-pick-btn" id="gallery-photos-{dom}">
             <b>صور</b>
             <span>Photos</span>
-            <input id="gallery-photos-{dom}" type="file" accept="image/*" multiple>
           </label>
-          <label class="gallery-pick-btn">
+          <button type="button" class="gallery-pick-btn" id="gallery-files-{dom}">
             <b>ملفات</b>
             <span>Files</span>
-            <input id="gallery-files-{dom}" type="file" accept=".pdf,.doc,.docx,.txt,.png,.jpg,.jpeg,.webp,image/*" multiple>
-          </label>
+          </button>
         </div>
         <script>
         (function () {{
           const inboxLabel = {json.dumps(inbox_label)};
           const photos = document.getElementById("gallery-photos-" + {json.dumps(dom)});
           const files = document.getElementById("gallery-files-" + {json.dumps(dom)});
-          function findInbox() {{
+          function realInput() {{
             const boxes = Array.from(document.querySelectorAll('[data-testid="stFileUploader"]'));
             const box = boxes.find(function (n) {{
               const wrap = n.closest('[data-testid="stElementContainer"]') || n.parentElement || n;
@@ -2166,17 +2142,32 @@ def gallery_box(inbox_label):
             }});
             return box ? box.querySelector('input[type="file"]') : null;
           }}
-          function send(input) {{
-            const target = findInbox();
-            const picked = input && input.files;
-            if (!target || !picked || !picked.length) return;
-            const dt = new DataTransfer();
-            Array.from(picked).forEach(function (file) {{ dt.items.add(file); }});
-            target.files = dt.files;
-            target.dispatchEvent(new Event("change", {{ bubbles: true }}));
+          function place(host, accept) {{
+            const input = realInput();
+            if (!input || !host) return null;
+            host.appendChild(input);
+            input.removeAttribute("capture");
+            input.setAttribute("accept", accept);
+            input.multiple = true;
+            input.style.position = "absolute";
+            input.style.inset = "0";
+            input.style.width = "100%";
+            input.style.height = "100%";
+            input.style.opacity = "0";
+            input.style.display = "block";
+            input.style.zIndex = "5";
+            input.style.cursor = "pointer";
+            return input;
           }}
-          photos && photos.addEventListener("change", function () {{ send(photos); }});
-          files && files.addEventListener("change", function () {{ send(files); }});
+          place(photos, "image/*");
+          photos && photos.addEventListener("pointerdown", function () {{ place(photos, "image/*"); }});
+          files && files.addEventListener("pointerdown", function () {{
+            place(files, ".pdf,.doc,.docx,.txt,.png,.jpg,.jpeg,.webp,image/*");
+          }});
+          files && files.addEventListener("click", function () {{
+            const input = place(files, ".pdf,.doc,.docx,.txt,.png,.jpg,.jpeg,.webp,image/*");
+            if (input) input.click();
+          }});
         }})();
         </script>""",
         unsafe_allow_javascript=True,
@@ -2201,6 +2192,14 @@ def capture_sources(key, *, file_label="المعرض — أي صورة أو مل
         _hide_cam_inboxes()
         gallery_box(inbox)
         uploaded = norm_files(list(up) if isinstance(up, list) else ([up] if up else []), allowed)
+        if uploaded:
+            st.caption(f"من المعرض: {len(uploaded)}")
+            for f in uploaded:
+                data = f.getvalue()
+                if is_image_name(f.name):
+                    st.image(data, caption=f.name, use_container_width=True)
+                else:
+                    st.write(f"ملف: {f.name}")
     if bag:
         st.caption(f"الصفحات المصوَّرة: {len(bag)}")
         cols = st.columns(min(len(bag), 3))
@@ -4712,6 +4711,13 @@ with tab_grader:
                 _hide_cam_inboxes()
                 gallery_box(_calib_inbox)
                 files_store[_cc] = list(uploaded_now or [])
+                if uploaded_now:
+                    st.caption(f"من المعرض: {len(uploaded_now)}")
+                    for f in uploaded_now:
+                        if is_image_name(f.name):
+                            st.image(f.getvalue(), caption=f.name, use_container_width=True)
+                        else:
+                            st.write(f"ملف: {f.name}")
                 papers = [_calib_pages(k) for k in range(_cn) if _calib_pages(k)]
                 ready_n = sum(1 for k in range(3) if _calib_pages(k))
                 n1, n2 = st.columns(2)
@@ -4931,6 +4937,13 @@ with tab_grader:
             _hide_cam_inboxes()
             gallery_box("gallery-inbox-student")
             st.session_state.setdefault("grade_files", {})[0] = list(uploaded_now or [])
+            if uploaded_now:
+                st.caption(f"من المعرض: {len(uploaded_now)}")
+                for f in uploaded_now:
+                    if is_image_name(f.name):
+                        st.image(f.getvalue(), caption=f.name, use_container_width=True)
+                    else:
+                        st.write(f"ملف: {f.name}")
             files_store = st.session_state.setdefault("grade_files", {})
             nm = str(names_store.get(0, "")).strip()
             shots = list(st.session_state.get("grade_bag", {}).get(0, []))
