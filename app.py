@@ -3057,11 +3057,28 @@ def pick_current_grade():
     follow_paper_language(grade)
 
 
+def remember_taught_grade(grade):
+    if grade not in GRADES_SECONDARY:
+        return
+    taught = st.session_state.get("pf_grades")
+    if not isinstance(taught, list):
+        taught = []
+    if grade not in taught:
+        st.session_state.pf_grades = list(taught) + [grade]
+
+
+def usable_hints(hints):
+    if not hints:
+        return {}
+    return {axis: list(lessons) for axis, lessons in hints.items() if lessons}
+
+
 def pick_prep_grade():
     grade = st.session_state.get("prep_grade")
     if grade in GRADES_SECONDARY:
         st.session_state.pf_grade = grade
         st.session_state.exam_grade = grade
+        remember_taught_grade(grade)
     follow_paper_language(grade)
 
 
@@ -3070,6 +3087,7 @@ def pick_exam_grade():
     if grade in GRADES_SECONDARY:
         st.session_state.pf_grade = grade
         st.session_state.prep_grade = grade
+        remember_taught_grade(grade)
         if grade not in NO_SECTION_GRADES and st.session_state.get("exam_section") in SECTIONS:
             st.session_state.pf_section = st.session_state.exam_section
     follow_paper_language(grade)
@@ -3932,7 +3950,12 @@ h1, h2, h3 { color: var(--ink) !important; }
 .hero-card, .hero-card h1, .hero-card h2, .hero-card p, .hero-card span, .hero-card div,
 .hero-card [data-testid="stMarkdownContainer"] p, .hero-card [data-testid="stMarkdownContainer"] span,
 .hero-card h1 span { color: #f6f1e8 !important; }
-[data-testid="stCaption"] { color: #5c5346 !important; }
+[data-testid="stCaption"] { color: #5c5346 !important; font-size: 16px !important; line-height: 1.7 !important; }
+.desk-note {
+  background: #fff; border: 1px solid #eadfce; border-radius: 14px;
+  padding: 12px 14px; margin: 0 0 10px; color: #1a2744 !important;
+  font-size: 16px; line-height: 1.7; }
+.desk-note strong { color: #1a2744 !important; }
 [data-testid="stExpandSidebarButton"], [data-testid="collapsedControl"] {
   width: auto !important; background: var(--ink); color: #fff !important; border-radius: 999px; padding: 6px 14px; }
 button[kind="primary"], [data-testid="stBaseButton-primary"] {
@@ -4491,10 +4514,7 @@ with st.sidebar:
         follow_paper_language(st.session_state.pf_grade)
     st.session_state._seen_pf_grade = st.session_state.pf_grade
     if st.session_state.pf_grade in GRADES_SECONDARY:
-        if st.session_state.get("prep_grade") != st.session_state.pf_grade:
-            st.session_state.prep_grade = st.session_state.pf_grade
-        if st.session_state.get("exam_grade") != st.session_state.pf_grade:
-            st.session_state.exam_grade = st.session_state.pf_grade
+        remember_taught_grade(st.session_state.pf_grade)
     if st.session_state.pf_grade not in NO_SECTION_GRADES:
         if st.session_state.pf_section not in SECTIONS:
             st.session_state.pf_section = SECTION_NONE
@@ -4550,6 +4570,14 @@ with st.sidebar:
 # =====================================================================
 # التبويبات
 # =====================================================================
+if LIMITS_ENABLED:
+    st.markdown(f'<div class="desk-note"><strong>حد هذا الشهر.</strong> {quota_line()}</div>', unsafe_allow_html=True)
+st.markdown(
+    '<div class="desk-note">جذاذاتك وفروضك وعلاماتك تبقى ما دام حسابك موجوداً. صور أوراق التلاميذ تُحفظ 14 يوماً ثم تُحذف. أوراقك لا تُستخدم لتدريب عام.</div>',
+    unsafe_allow_html=True,
+)
+if st.session_state.pop("_photos_expired_notice", False):
+    st.caption("حُذفت صور أوراق التلاميذ بعد 14 يوماً. العلامات بقيت.")
 if not prof("subject").strip():
     st.caption("اختر المادة من صفحة الجذاذة لتظهر المحاور والدروس.")
 
@@ -4564,8 +4592,7 @@ if identity_ready():
             else:
                 st.warning("اكتب الاسم واسم المعهد.")
 else:
-    with st.container(border=True):
-        st.markdown("#### اسمك ومعهدك على الورقة")
+    with st.expander("اسمك ومعهدك على الورقة", expanded=False):
         st.caption("أول مرة فقط. اكتبهما كما تريد ظهورهما على الجذاذة والفرض، بالعربية أو بالفرنسية. بعد ذلك يظهران وحدهما، ويمكنك تعديلهما.")
         ic1, ic2 = st.columns(2)
         _idn = ic1.text_input("الاسم واللقب", key="identity_name")
@@ -4578,11 +4605,6 @@ else:
 
 tab_lesson, tab_exam, tab_grader, tab_profile = st.tabs(["📄 جذاذاتي", "📝 فروضي", "🔍 تصحيح الأوراق", "👤 ملفي"])
 st.caption("اختر الدرس، راجع المسودة، ثم حمّلها.")
-if LIMITS_ENABLED:
-    st.caption(quota_line())
-st.caption("جذاذاتك وفروضك وعلاماتك تبقى ما دام حسابك موجوداً. صور أوراق التلاميذ تُحفظ 14 يوماً ثم تُحذف. أوراقك لا تُستخدم لتدريب عام.")
-if st.session_state.pop("_photos_expired_notice", False):
-    st.caption("حُذفت صور أوراق التلاميذ بعد 14 يوماً. العلامات بقيت.")
 
 
 # ---------- ملفي (يُنفَّذ أولاً لتكون القيم محدّثة) ----------
@@ -4592,7 +4614,7 @@ def profile_ui():
     c1, c2 = st.columns(2)
     c1.text_input("الاسم واللقب (يظهر في الوثائق)", key="pf_name")
     c2.text_input("المؤسسة", key="pf_school")
-    st.caption("المادة والمستوى واللغة تختارها من القائمة الجانبية على اليسار 👈")
+    st.caption("المادة والمستوى تختارهما من صفحة الجذاذة. اللغة تتبع المادة والمستوى، ويمكنك تغييرها هنا.")
     st.slider("درجة الإبداع", 0.1, 1.0, step=0.1, key="pf_creativity", help="0.1 دقيق جداً (رياضيات)، 1.0 إبداعي (تاريخ)")
     color_picker_ui("profile")
 
@@ -4662,7 +4684,7 @@ def _advance_lesson_pick():
     """Move the prep form to the next official lesson, if the lists are showing."""
     grade = st.session_state.get("prep_grade") or prof("grade")
     section = st.session_state.get("prep_section") or SECTION_NONE
-    hints = lesson_hints(prof("subject"), grade, section)
+    hints = usable_hints(lesson_hints(prof("subject"), grade, section))
     if not hints:
         st.session_state._lesson_advanced = "manual"
         return
@@ -4670,6 +4692,8 @@ def _advance_lesson_pick():
     axis_key = f"prep_axis_pick|{sig}"
     axes = list(hints)
     axis = st.session_state.get(axis_key)
+    if axis not in axes and len(axes) == 1:
+        axis = axes[0]
     if axis not in axes:
         st.session_state._lesson_advanced = "manual"
         return
@@ -4721,42 +4745,52 @@ with tab_lesson:
             if st.session_state.get("subj_pick") not in SUBJECT_CHOICES:
                 st.session_state.subj_pick = prof("subject") if prof("subject") in SUBJECT_CHOICES else SUBJECT_CHOICES[0]
             st.selectbox("المادة", SUBJECT_CHOICES, key="subj_pick", on_change=pick_subject)
-            taught = prof("grades") if isinstance(prof("grades"), list) and prof("grades") else [prof("grade")]
-            if st.session_state.get("prep_grade") not in taught:
-                st.session_state.prep_grade = prof("grade") if prof("grade") in taught else taught[0]
-            elif st.session_state.get("prep_grade") != prof("grade") and prof("grade") in taught:
-                st.session_state.prep_grade = prof("grade")
+            if st.session_state.get("prep_grade") not in GRADES_SECONDARY:
+                st.session_state.prep_grade = prof("grade") if prof("grade") in GRADES_SECONDARY else GRADES_SECONDARY[0]
             g1, g2 = st.columns(2)
-            prep_grade = g1.selectbox("مستوى هذه الحصة", taught, index=taught.index(prof("grade")) if prof("grade") in taught else 0, key="prep_grade", on_change=pick_prep_grade)
+            prep_grade = g1.selectbox("مستوى هذه الحصة", GRADES_SECONDARY, key="prep_grade", on_change=pick_prep_grade)
             prep_duration = g2.selectbox("مدة الحصة", ["55 دقيقة", "ساعة", "ساعتان"], key="prep_duration")
             prep_section = SECTION_NONE
             if prep_grade not in NO_SECTION_GRADES:
                 if st.session_state.get("prep_section") not in SECTIONS:
                     st.session_state.prep_section = prof("section") if prof("section") in SECTIONS else SECTION_NONE
                 prep_section = st.selectbox("شعبة هذه الحصة", SECTIONS, key="prep_section")
-            hints = lesson_hints(prof("subject"), prep_grade, prep_section) if prof("subject").strip() and prof("subject") != SUBJECT_CHOICES[0] else {}
+            hints = usable_hints(lesson_hints(prof("subject"), prep_grade, prep_section)) if prof("subject").strip() and prof("subject") != SUBJECT_CHOICES[0] else {}
             hint_sig = f"{prof('subject')}|{prep_grade}|{prep_section}"
             if not prof("subject").strip() or prof("subject") == SUBJECT_CHOICES[0]:
-                st.caption("بعد اختيار المادة تظهر أسماء المحاور، ثم أسماء الدروس.")
+                st.caption("بعد اختيار المادة والمستوى تظهر أسماء المحاور، ثم أسماء الدروس.")
                 prep_axis, prep_title = "", ""
             elif hints:
-                st.caption("محاور ودروس البرنامج لهذا المستوى. يمكنك الكتابة يدوياً إن لم تجد درسك.")
-                axis_options = list(hints) + ["أكتب بنفسي"]
-                axis_key = f"prep_axis_pick|{hint_sig}"
-                if st.session_state.get(axis_key) not in axis_options:
-                    st.session_state.pop(axis_key, None)
-                axis_pick = st.selectbox("المحور", axis_options, key=axis_key)
-                prep_axis = st.text_input("اكتب المحور", key="prep_axis") if axis_pick == "أكتب بنفسي" else axis_pick
-                if axis_pick == "أكتب بنفسي":
-                    prep_title = st.text_input("الدرس", key="prep_lesson", placeholder="عنوان الدرس")
-                else:
-                    lesson_options = hints[axis_pick] + ["أكتب درساً آخر"]
-                    lesson_key = f"prep_lesson_pick|{hint_sig}|{axis_pick}"
+                axes = list(hints)
+                generic_axis = len(axes) == 1 and axes[0] == "دروس البرنامج"
+                if generic_axis:
+                    st.caption("دروس البرنامج لهذا المستوى. اضغط الدرس، أو اكتبه إن أردت إضافة درس.")
+                    prep_axis = axes[0]
+                    lesson_options = hints[prep_axis] + ["أكتب درساً آخر"]
+                    lesson_key = f"prep_lesson_pick|{hint_sig}|{prep_axis}"
                     if st.session_state.get(lesson_key) not in lesson_options:
                         st.session_state.pop(lesson_key, None)
                     lesson_pick = st.selectbox("الدرس", lesson_options, key=lesson_key)
                     prep_title = st.text_input("اكتب الدرس", key="prep_lesson") if lesson_pick == "أكتب درساً آخر" else lesson_pick
+                else:
+                    st.caption("محاور ودروس البرنامج لهذا المستوى. اضغط فقط، واكتب إن أردت إضافة محور أو درس.")
+                    axis_options = axes + ["أكتب بنفسي"]
+                    axis_key = f"prep_axis_pick|{hint_sig}"
+                    if st.session_state.get(axis_key) not in axis_options:
+                        st.session_state.pop(axis_key, None)
+                    axis_pick = st.selectbox("المحور", axis_options, key=axis_key)
+                    prep_axis = st.text_input("اكتب المحور", key="prep_axis") if axis_pick == "أكتب بنفسي" else axis_pick
+                    if axis_pick == "أكتب بنفسي":
+                        prep_title = st.text_input("الدرس", key="prep_lesson", placeholder="عنوان الدرس")
+                    else:
+                        lesson_options = hints[axis_pick] + ["أكتب درساً آخر"]
+                        lesson_key = f"prep_lesson_pick|{hint_sig}|{axis_pick}"
+                        if st.session_state.get(lesson_key) not in lesson_options:
+                            st.session_state.pop(lesson_key, None)
+                        lesson_pick = st.selectbox("الدرس", lesson_options, key=lesson_key)
+                        prep_title = st.text_input("اكتب الدرس", key="prep_lesson") if lesson_pick == "أكتب درساً آخر" else lesson_pick
             else:
+                st.caption("لهذا المستوى وهذه المادة تكتب المحور والدرس بنفسك.")
                 p1, p2 = st.columns(2)
                 prep_axis = p1.text_input("المحور", key="prep_axis", placeholder="مثال: الأعداد والحساب")
                 prep_title = p2.text_input("الدرس", key="prep_lesson", placeholder="عنوان الدرس")
@@ -4894,13 +4928,10 @@ with tab_exam:
         with st.container(border=True):
             st.markdown("#### بيانات الفرض")
             st.caption("المستوى والدروس والنوع والمدة والمجموع تكفي. الكتاب اختياري، والكتابة اليدوية تبقى متاحة.")
-            taught = prof("grades") if isinstance(prof("grades"), list) and prof("grades") else [prof("grade")]
-            if st.session_state.get("exam_grade") not in taught:
-                st.session_state.exam_grade = prof("grade") if prof("grade") in taught else taught[0]
-            elif st.session_state.get("exam_grade") != prof("grade") and prof("grade") in taught:
-                st.session_state.exam_grade = prof("grade")
+            if st.session_state.get("exam_grade") not in GRADES_SECONDARY:
+                st.session_state.exam_grade = prof("grade") if prof("grade") in GRADES_SECONDARY else GRADES_SECONDARY[0]
             g1, g2 = st.columns(2)
-            exam_grade = g1.selectbox("مستوى هذا الفرض", taught, key="exam_grade", on_change=pick_exam_grade)
+            exam_grade = g1.selectbox("مستوى هذا الفرض", GRADES_SECONDARY, key="exam_grade", on_change=pick_exam_grade)
             exam_section = SECTION_NONE
             if exam_grade not in NO_SECTION_GRADES:
                 if st.session_state.get("exam_section") not in SECTIONS:
@@ -4915,7 +4946,7 @@ with tab_exam:
             ex_total = d2.number_input("المجموع", min_value=1.0, max_value=100.0, value=20.0, step=1.0, key="ex_total")
             ex_date = d3.date_input("التاريخ", datetime.now(), key="ex_date").strftime("%d/%m/%Y")
             ex_custom = st.text_input("عنوان مخصص (اختياري)", key="ex_custom")
-            hints = lesson_hints(prof("subject"), exam_grade, exam_section)
+            hints = usable_hints(lesson_hints(prof("subject"), exam_grade, exam_section))
             lesson_choices = []
             if hints:
                 for axis, lessons in hints.items():
