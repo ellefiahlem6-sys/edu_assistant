@@ -3040,6 +3040,8 @@ def pick_subject():
         st.session_state["pf_subject"] = v
         st.session_state.pf_language_locked = False
         apply_suggested_language()
+    elif v == SUBJECT_CHOICES[0]:
+        st.session_state["pf_subject"] = ""
 
 
 def follow_paper_language(grade=None):
@@ -4469,9 +4471,8 @@ with st.sidebar:
 
     st.divider()
     st.subheader("📋 بيانات المادة")
-    if st.session_state.get("subj_pick") not in SUBJECT_CHOICES and prof("subject") in SUBJECT_CHOICES:
-        st.session_state.subj_pick = prof("subject")
-    st.selectbox("اختر المادة", SUBJECT_CHOICES, key="subj_pick", on_change=pick_subject)
+    if prof("subject").strip() and prof("subject") != SUBJECT_CHOICES[0]:
+        st.caption(f"المادة الحالية: {prof('subject')}. غيّرها من صفحة الجذاذة.")
     with st.expander("مادة أخرى"):
         st.text_input("اكتب اسم المادة", key="pf_subject", placeholder="مثال: التربية المدنية")
     st.session_state.pf_cycle = "إعدادي وثانوي"
@@ -4550,7 +4551,7 @@ with st.sidebar:
 # التبويبات
 # =====================================================================
 if not prof("subject").strip():
-    st.warning("👈 اختر المادة والمستوى من القائمة الجانبية لنتائج أدق.")
+    st.caption("اختر المادة من صفحة الجذاذة لتظهر المحاور والدروس.")
 
 if identity_ready():
     st.caption(f"على الورقة: {prof('name')} · {prof('school')}")
@@ -4716,7 +4717,10 @@ with tab_lesson:
     def _lesson_form(rebuild=False):
         with st.container(border=True):
             st.markdown("#### بيانات الحصة")
-            st.caption("المستوى والمدة والدرس تكفي. الكتاب اختياري، والكتابة اليدوية تبقى متاحة.")
+            st.caption("اختر المادة، ثم المستوى، ثم المحور، ثم الدرس. بعدها اضغط ابنِ المسودة.")
+            if st.session_state.get("subj_pick") not in SUBJECT_CHOICES:
+                st.session_state.subj_pick = prof("subject") if prof("subject") in SUBJECT_CHOICES else SUBJECT_CHOICES[0]
+            st.selectbox("المادة", SUBJECT_CHOICES, key="subj_pick", on_change=pick_subject)
             taught = prof("grades") if isinstance(prof("grades"), list) and prof("grades") else [prof("grade")]
             if st.session_state.get("prep_grade") not in taught:
                 st.session_state.prep_grade = prof("grade") if prof("grade") in taught else taught[0]
@@ -4730,9 +4734,12 @@ with tab_lesson:
                 if st.session_state.get("prep_section") not in SECTIONS:
                     st.session_state.prep_section = prof("section") if prof("section") in SECTIONS else SECTION_NONE
                 prep_section = st.selectbox("شعبة هذه الحصة", SECTIONS, key="prep_section")
-            hints = lesson_hints(prof("subject"), prep_grade, prep_section)
+            hints = lesson_hints(prof("subject"), prep_grade, prep_section) if prof("subject").strip() and prof("subject") != SUBJECT_CHOICES[0] else {}
             hint_sig = f"{prof('subject')}|{prep_grade}|{prep_section}"
-            if hints:
+            if not prof("subject").strip() or prof("subject") == SUBJECT_CHOICES[0]:
+                st.caption("بعد اختيار المادة تظهر أسماء المحاور، ثم أسماء الدروس.")
+                prep_axis, prep_title = "", ""
+            elif hints:
                 st.caption("محاور ودروس البرنامج لهذا المستوى. يمكنك الكتابة يدوياً إن لم تجد درسك.")
                 axis_options = list(hints) + ["أكتب بنفسي"]
                 axis_key = f"prep_axis_pick|{hint_sig}"
@@ -4761,12 +4768,12 @@ with tab_lesson:
                 prep_files = capture_sources("prep_lesson", file_label="📁 أو اختر صورة أو PDF أو أي ملف")
             prep_note = st.text_input("ملاحظة قصيرة (اختياري)", key="prep_note", placeholder="مثال: ركّز على التمارين")
             _go = "أعد بناء المسودة" if rebuild else "ابنِ المسودة"
-            st.caption(f"لغة هذه الجذاذة: {paper_language_for(prep_grade)}. تتبع المادة والمستوى، ويمكنك تغييرها من القائمة الجانبية.")
+            st.caption(f"لغة هذه الجذاذة: {paper_language_for(prep_grade)}. تتبع المادة والمستوى.")
             if st.button(_go, type="secondary" if rebuild else "primary", key="prep_go", use_container_width=True):
                 if not identity_ready():
                     st.warning("اكتب اسمك واسم المعهد أعلى الصفحة قبل إخراج الورقة.")
                 elif not prof("subject").strip():
-                    st.warning("اختر المادة من القائمة الجانبية أولاً.")
+                    st.warning("اختر المادة من صفحة الجذاذة أولاً.")
                 elif not str(prep_title or "").strip():
                     st.warning("اختر الدرس أو اكتبه أولاً.")
                 elif prep_source.startswith("أرفع") and not prep_files:
@@ -4936,7 +4943,7 @@ with tab_exam:
                 if not identity_ready():
                     st.warning("اكتب اسمك واسم المعهد أعلى الصفحة قبل إخراج الورقة.")
                 elif not prof("subject").strip():
-                    st.warning("اختر المادة من القائمة الجانبية أولاً.")
+                    st.warning("اختر المادة من صفحة الجذاذة أولاً.")
                 elif not topics and not exam_files:
                     st.warning("اختر درساً واحداً على الأقل، أو اكتبه، أو ارفع صفحة.")
                 elif exam_source.startswith("أرفع") and not exam_files:
