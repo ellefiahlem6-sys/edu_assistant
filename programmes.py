@@ -2277,6 +2277,1210 @@ PROGRAMMES["التربية الموسيقية"] = {
     }},
 }
 
+# --- 2ème / 3ème : محاور رسمية مسماة من البرامج الحالية ---
+
+def _share(prog, sections):
+    out = {"*": prog}
+    for name in sections:
+        out[name] = prog
+    return out
+
+
+def _axis_only(names):
+    return {name: [name] for name in names}
+
+
+_M2_SCI = {
+    "Activités numériques": [
+        "Calcul dans IR",
+        "Critères de divisibilité",
+        "Suites arithmétiques et suites géométriques",
+        "Dénombrement : principe additif et arbres de choix",
+    ],
+    "Activités algébriques": [
+        "Problèmes du premier et du second degrés",
+        "Équations et inéquations du second degré à une inconnue réelle",
+        "Notion de polynômes",
+    ],
+    "Activités sur les fonctions": [
+        "Fonctions du type x ↦ ax + b",
+        "Fonctions du type x ↦ ax² + bx + c",
+        "Fonctions du type x ↦ (ax + b)/(cx + d)",
+        "Applications à des problèmes d’optimisation",
+    ],
+    "Activités géométriques": [
+        "Calcul vectoriel",
+        "Barycentre de deux ou de trois points pondérés",
+        "Translation, homothétie et rotation",
+        "Parallélisme et orthogonalité dans l’espace",
+        "Sections planes d’un solide usuel",
+        "Plan médiateur et axe d’un cercle",
+    ],
+    "Activités statistiques": [
+        "Paramètres de position d’une série statistique à une variable",
+        "Paramètres de dispersion d’une série statistique",
+        "Représentations graphiques d’une série statistique",
+    ],
+    "Activités dans un repère": [
+        "Colinéarité de deux vecteurs et équation cartésienne d’une droite",
+        "Parallélisme et orthogonalité de deux droites",
+        "Norme d’un vecteur",
+        "Distance d’un point à une droite",
+        "Équation cartésienne d’un cercle",
+    ],
+    "Activités sur les mesures de grandeurs": [
+        "Sinus, cosinus, tangente et cotangente d’un angle",
+        "Relations trigonométriques",
+        "Loi du sinus et formule d’Al Kashi",
+    ],
+}
+
+_M2_ECO = {
+    "Activités numériques": [
+        "Estimation, arrondi et ordre de grandeur",
+        "Pourcentages et proportions",
+        "Suites arithmétiques et suites géométriques",
+        "Dénombrement : principe additif et arbres de choix",
+    ],
+    "Activités algébriques": [
+        "Équations et inéquations du premier degré à une inconnue réelle",
+        "Trinôme, équations et inéquations du second degré",
+        "Systèmes de deux ou trois équations linéaires",
+        "Systèmes de deux inéquations linéaires à deux inconnues réelles",
+    ],
+    "Fonctions et représentations graphiques": [
+        "Fonctions affines par intervalles",
+        "Inéquation linéaire du premier degré à deux inconnues réelles",
+        "Fonctions du type x ↦ ax² + bx + c et x ↦ a/x",
+    ],
+    "Activités statistiques": [
+        "Paramètres de position d’une série statistique à une variable",
+        "Paramètres de dispersion d’une série statistique",
+        "Représentations graphiques d’une série statistique",
+    ],
+}
+
+_M2_LET = {
+    "Activités numériques": [
+        "Valeur approchée, arrondi et écriture scientifique d’un nombre",
+        "Pourcentages et proportions",
+        "Suites arithmétiques et suites géométriques",
+    ],
+    "Activités algébriques": [
+        "Équations et inéquations du premier degré à une inconnue réelle",
+        "Systèmes de deux équations linéaires à deux inconnues réelles",
+    ],
+    "Fonctions et représentations graphiques": [
+        "Fonctions affines par intervalles",
+        "Inéquation linéaire du premier degré à deux inconnues réelles",
+        "Fonctions du type x ↦ ax², x ↦ (x − a)² + b et x ↦ a/x + b",
+    ],
+    "Activités statistiques": [
+        "Paramètres de position d’une série statistique à une variable",
+        "Paramètres de dispersion d’une série statistique",
+        "Représentations graphiques d’une série statistique",
+    ],
+}
+
+_M3_MATH = {
+    "Analyse": [
+        "Généralités sur les fonctions",
+        "Continuité",
+        "Limites et comportement asymptotique",
+        "Dérivabilité et étude de fonctions",
+        "Fonctions circulaires",
+        "Suites numériques",
+    ],
+    "Statistiques - Probabilités": [
+        "Séries statistiques à un caractère",
+        "Séries statistiques à deux caractères",
+        "Probabilité uniforme",
+    ],
+    "Géométrie": [
+        "Produit scalaire dans le plan",
+        "Arcs orientés, angles orientés et trigonométrie",
+        "Rotations dans le plan",
+        "Nombres complexes",
+        "Vecteurs de l’espace, produit scalaire et produit vectoriel",
+        "Équations de droites, de plans et de sphères",
+    ],
+    "Arithmétique et dénombrement": [
+        "Dénombrement : combinaison, permutation, arrangement et formule du binôme",
+        "Principe de récurrence",
+        "Division euclidienne, PGCD, PPCM et nombres premiers",
+    ],
+}
+
+_M3_SCI = {
+    "Analyse": [
+        "Généralités sur les fonctions",
+        "Continuité",
+        "Limites et comportement asymptotique",
+        "Dérivabilité et étude de fonctions",
+        "Fonctions circulaires",
+        "Suites numériques",
+    ],
+    "Géométrie": [
+        "Produit scalaire dans le plan",
+        "Arcs orientés, angles orientés et trigonométrie",
+        "Nombres complexes",
+        "Vecteurs de l’espace et produit scalaire dans l’espace",
+        "Équations de droites et de plans",
+    ],
+    "Statistiques – Dénombrement- Probabilités": [
+        "Séries statistiques à un caractère",
+        "Séries statistiques à deux caractères",
+        "Dénombrement",
+        "Probabilité uniforme",
+    ],
+}
+
+_M3_INFO = {
+    "Analyse": [
+        "Suites arithmétiques, géométriques et récurrentes",
+        "Généralités sur les fonctions, limites, continuité et dérivation",
+        "Étude de fonctions",
+    ],
+    "Géométrie et activités algébriques": [
+        "Produit scalaire dans le plan",
+        "Trigonométrie",
+        "Systèmes linéaires",
+    ],
+    "Dénombrement, probabilité": [
+        "Dénombrement",
+        "Probabilité sur un ensemble fini",
+        "Cas de l’équiprobabilité",
+    ],
+    "Logique, arithmétique et systèmes de numération": [
+        "Logique : proposition, table de vérité et connecteurs",
+        "Principe de récurrence",
+        "Arithmétique : division euclidienne, PGCD, PPCM et nombres premiers",
+        "Systèmes de numération de bases 2, 8 et 16",
+    ],
+}
+
+_M3_ECO = {
+    "Analyse": [
+        "Généralités sur les fonctions",
+        "Continuité, limites et dérivation",
+        "Étude de fonctions",
+        "Suites arithmétiques, géométriques et récurrentes",
+        "Principe de récurrence",
+    ],
+    "Statistiques – Dénombrement- Probabilités": [
+        "Séries statistiques à un caractère",
+        "Séries statistiques à deux caractères",
+        "Dénombrement",
+        "Probabilité uniforme",
+    ],
+    "Algèbre": [
+        "Systèmes d’équations linéaires",
+        "Théorie des graphes",
+    ],
+}
+
+_M3_LET = {
+    "Analyse": [
+        "Problèmes du second degré",
+        "Dérivabilité et étude de fonctions",
+        "Suites arithmétiques, géométriques et récurrentes",
+    ],
+    "Statistiques – Dénombrement- Probabilités": [
+        "Séries statistiques à un caractère",
+        "Séries statistiques à deux caractères",
+        "Dénombrement",
+        "Probabilité uniforme",
+    ],
+}
+
+_P2_SCI = {
+    "Circuits électriques": [
+        "Puissance et énergie électriques",
+        "Conductibilité électrique, résistance et résistivité",
+        "Récepteurs passifs et récepteurs actifs",
+        "Dipôle actif et caractéristique d’un générateur",
+        "Courant alternatif",
+        "Champ magnétique",
+    ],
+    "Forces, mouvements et pression": [
+        "Interactions mécaniques et équilibre d’un solide",
+        "Équilibre d’un solide mobile autour d’un axe fixe",
+        "Mouvement du point matériel",
+        "Pression en un point d’un liquide",
+        "Poussée d’Archimède",
+    ],
+    "Énergie et contrôle": [
+        "Énergie cinétique, énergie potentielle et énergie mécanique",
+        "Énergie thermique",
+        "Travail et puissance",
+    ],
+    "Lumière": [
+        "Réflexion de la lumière",
+        "Réfraction de la lumière",
+    ],
+    "Terre et univers": [
+        "Gravitation universelle",
+        "Pression atmosphérique",
+    ],
+    "La matière": [
+        "Modèle de l’atome, élément chimique et répartition des électrons",
+        "Liaison chimique",
+        "Classification périodique des éléments",
+        "Mole et grandeurs molaires",
+        "Réaction chimique et bilan de matière",
+    ],
+    "Les solutions": [
+        "Électrolytes, dissolution et précipitation",
+        "Tests d’identification de quelques ions",
+        "Solutions aqueuses d’acide et solutions aqueuses de base",
+        "Ionisation propre de l’eau et notion de pH",
+        "Acides forts, acides faibles, bases fortes et bases faibles",
+        "Réaction d’un acide fort avec une base forte",
+    ],
+    "Chimie organique": [
+        "Structure et nomenclature des hydrocarbures aliphatiques",
+        "Réactions spécifiques des hydrocarbures aliphatiques",
+        "Polymères",
+    ],
+}
+
+_P2_INFO = {
+    "Circuits électriques et électroniques": [
+        "Puissance et énergie électriques",
+        "Récepteurs passifs et récepteurs actifs",
+        "Dipôle actif et caractéristique d’un générateur",
+        "Courant alternatif",
+        "Diode et transistor",
+    ],
+    "Forces, mouvements et pression": [
+        "Interactions mécaniques et équilibre d’un solide",
+        "Mouvement du point matériel",
+        "Pression et poussée d’Archimède",
+    ],
+    "Énergie et contrôle": [
+        "Énergie cinétique, énergie potentielle et énergie mécanique",
+        "Travail et puissance",
+    ],
+    "Lumière": [
+        "Réflexion de la lumière",
+        "Réfraction de la lumière",
+    ],
+    "La matière": [
+        "Modèle de l’atome et élément chimique",
+        "Liaison chimique",
+        "Mole et grandeurs molaires",
+    ],
+    "Les solutions aqueuses acides et basiques": [
+        "Caractère acide, basique ou neutre d’une solution aqueuse",
+        "pH d’une solution",
+        "Effet d’une dilution sur le pH",
+    ],
+    "Chimie organique : les matières plastiques": [
+        "Matières plastiques",
+    ],
+}
+
+_P3_MATH = {
+    "Les interactions dans l’univers": [
+        "Interaction électrique : loi de Coulomb et champ électrique",
+        "Interaction magnétique et champ magnétique",
+        "Interaction électromagnétique et force de Laplace",
+        "Interaction gravitationnelle",
+        "Interaction forte et cohésion de la matière",
+    ],
+    "Mouvements": [
+        "Cinématique du point",
+        "Mouvements rectilignes",
+        "Lois de Newton",
+        "Énergie cinétique",
+        "Mouvements dans un champ uniforme",
+        "Mouvement d’une particule chargée dans un champ magnétique",
+    ],
+    "Optique": [
+        "Lentilles minces",
+        "Applications des lentilles",
+    ],
+    "Oxydoréduction": [
+        "Réactions d’oxydoréduction",
+        "Étude de quelques réactions d’oxydoréduction",
+    ],
+    "Acides et bases de Brönsted": [
+        "Acides et bases de Brönsted",
+        "Couples acide-base et réactions acide-base",
+    ],
+    "Chimie organique": [
+        "Analyse des composés organiques",
+        "Alcools, acides carboxyliques, amines et acides aminés",
+        "Notion de fonction organique",
+    ],
+    "Mesure d’une quantité de matière": [
+        "Dosages à l’aide d’une réaction chimique",
+        "Mesure d’une grandeur physique",
+    ],
+}
+
+_P3_SCI = {
+    "Les interactions dans l’univers": [
+        "Interaction électrique : loi de Coulomb et champ électrique",
+        "Interaction magnétique et champ magnétique",
+        "Interaction électromagnétique et force de Laplace",
+        "Interaction gravitationnelle",
+        "Interaction forte et cohésion de la matière",
+    ],
+    "Mouvements de translation": [
+        "Cinématique du point",
+        "Mouvements rectilignes",
+        "Lois de Newton",
+        "Énergie cinétique",
+        "Mouvements dans un champ uniforme",
+    ],
+    "Systèmes optiques et images": [
+        "Lentilles minces",
+        "Applications des lentilles",
+    ],
+    "Oxydoréduction": [
+        "Réactions d’oxydoréduction",
+    ],
+    "Acides et bases de Brönsted": [
+        "Acides et bases de Brönsted",
+        "Couples acide-base et réactions acide-base",
+    ],
+    "Chimie organique": [
+        "Analyse des composés organiques",
+        "Alcools, acides carboxyliques, amines et acides aminés",
+    ],
+    "Mesure d’une quantité de matière": [
+        "Dosages à l’aide d’une réaction chimique",
+        "Mesure d’une grandeur physique",
+    ],
+    "Évolution d’un système chimique": [
+        "Avancement d’une réaction chimique",
+        "Transformation totale et transformation limitée",
+    ],
+}
+
+_P3_TECH = {
+    "Interaction électromagnétique": [
+        "Interaction électromagnétique",
+        "Force de Laplace",
+    ],
+    "Mouvements": [
+        "Cinématique du point",
+        "Lois de Newton",
+        "Mouvements dans un champ uniforme",
+    ],
+    "Amplificateur opérationnel": [
+        "Amplificateur opérationnel",
+    ],
+    "Systèmes optiques et images": [
+        "Lentilles minces",
+        "Applications des lentilles",
+    ],
+    "Oxydoréduction": [
+        "Réactions d’oxydoréduction",
+    ],
+    "Acides et bases": [
+        "Acides et bases",
+        "Réactions acide-base",
+    ],
+    "Mesure d’une quantité de matière": [
+        "Dosages",
+    ],
+    "Chimie organique": [
+        "Chimie organique",
+    ],
+}
+
+_P3_INFO = {
+    "Interactions dans l’univers": [
+        "Interaction électrique",
+        "Interaction magnétique",
+        "Interaction gravitationnelle",
+    ],
+    "Mouvements": [
+        "Cinématique du point",
+        "Lois de Newton",
+    ],
+    "Circuits électriques et électroniques": [
+        "Dipôles électrocinétiques",
+        "Modèles de Thévenin et de Norton",
+        "Association de générateurs",
+        "Portes logiques",
+    ],
+    "Optique": [
+        "Lentilles minces",
+    ],
+    "Les solutions": [
+        "Électrolytes",
+        "pH des solutions aqueuses",
+        "Réaction d’un acide fort avec une base forte",
+    ],
+    "Oxydoréduction": [
+        "Réactions d’oxydoréduction",
+    ],
+    "Chimie organique": [
+        "Structure et nomenclature des hydrocarbures aliphatiques",
+        "Réactions spécifiques des hydrocarbures aliphatiques",
+        "Polyéthène",
+    ],
+}
+
+_S2_SCI = {
+    "Exploitation rationnelle des ressources géologiques": [
+        "La carte topographique",
+        "Notions de stratigraphie et de tectonique",
+        "La carte géologique",
+        "Les ressources en eau et leur exploitation",
+        "Les phosphates ou le pétrole",
+    ],
+    "Gestion rationnelle des écosystèmes": [
+        "Notion d’écosystème : biotope et biocénose",
+        "Adaptation des êtres vivants à leur milieu",
+        "Répartition des végétaux en Tunisie",
+        "Relations trophiques et cycle de la matière",
+        "Gestion rationnelle de l’écosystème et développement durable",
+    ],
+    "Les êtres vivants : unité d’organisation, reproduction conforme et diversité": [
+        "La cellule, unité de structure des êtres vivants",
+        "Notion d’information génétique",
+        "La mitose, mécanisme de la reproduction conforme",
+        "Localisation, nature et structure de l’information génétique",
+    ],
+}
+
+_S2_LET = {
+    "Hygiène alimentaire et risques liés à la pollution, au parasitisme et aux intoxications": [
+        "Hygiène alimentaire",
+        "Eau potable et risques liés à la pollution",
+        "Étude d’un exemple de parasitose",
+        "La toxicomanie",
+        "Le SIDA",
+    ],
+    "Le milieu intérieur et la régulation de la glycémie": [
+        "La constance du milieu intérieur",
+        "La régulation de la glycémie",
+    ],
+}
+
+_S3_SCI = {
+    "Nutrition et santé": [
+        "La malnutrition",
+        "Les besoins nutritionnels de l’Homme",
+        "Des aliments aux nutriments : digestion et enzymes",
+        "Utilisation des nutriments par l’organisme",
+        "Nutrition et environnement",
+        "Milieu intérieur et homéostasie",
+        "Excrétion urinaire",
+        "Régulation de la glycémie",
+    ],
+    "L’information génétique, sa nature et son expression": [
+        "Caractère héréditaire, phénotype et génotype",
+        "Expression de l’information génétique",
+        "Techniques du génie génétique",
+    ],
+    "L’information génétique : son expression et sa transmission": [
+        "Origine de la diversité génétique : mutations et reproduction sexuée",
+        "Transmission d’un couple d’allèles autosomal",
+        "Transmission d’un couple d’allèles lié au sexe",
+    ],
+    "Dynamique du globe terrestre et évolution": [
+        "Structure et composition du globe terrestre",
+        "La tectonique des plaques",
+        "L’évolution biologique",
+    ],
+}
+
+_S3_MATH = {
+    "Nutrition et santé": [
+        "La malnutrition",
+        "Les besoins nutritionnels qualitatifs et quantitatifs",
+        "La ration alimentaire équilibrée",
+        "Alimentation et développement durable",
+        "Milieu intérieur",
+        "Excrétion urinaire",
+        "Régulation de la glycémie",
+    ],
+    "L’information génétique et son expression": [
+        "Caractère héréditaire, information génétique, phénotype et génotype",
+        "Origine de la diversité génétique : mutation et méiose",
+        "Expression de l’information génétique",
+        "Transmission d’un couple d’allèles chez les diploïdes",
+    ],
+}
+
+_S3_LET = {
+    "Les êtres vivants : unité d’organisation - reproduction conforme": [
+        "La cellule, unité de structure des êtres vivants",
+        "La mitose, mécanisme de la reproduction conforme",
+    ],
+    "L’information génétique et la diversité biologique": [
+        "Espèce, variété, lignée et caractère héréditaire",
+        "Localisation, nature et structure de l’information génétique",
+        "Mutation et méiose, sources de diversité",
+    ],
+    "Génétique humaine et prévention des maladies héréditaires": [
+        "Caryotype humain et aberrations chromosomiques",
+        "Hérédité autosomale et hérédité liée au sexe",
+        "Risque de la consanguinité",
+    ],
+}
+
+_H2_LET = _axis_only([
+    "الحضارات القديمة في الشرق والعالم المتوسطي",
+    "التطور الحضاري والتحولات التاريخية في المشرق والمغرب الإسلاميين في العصر الوسيط",
+    "العلاقة بين العالم الإسلامي والغرب المسيحي من القرن الرابع للهجرة إلى سقوط غرناطة",
+])
+_H2_SCI = _axis_only([
+    "الحضارات القديمة في الشرق والعالم المتوسطي",
+    "التطور الحضاري والتحولات التاريخية في المشرق إلى نهاية القرن الخامس للهجرة",
+    "التطور الحضاري والتحولات التاريخية في المغرب إلى القرن التاسع للهجرة",
+    "العالم المتوسطي في القرن 16 م",
+])
+_H3_LET = _axis_only([
+    "أوروبا والعالم المتوسطي في القرن السادس عشر",
+    "تحولات العالم الغربي في القرنين السابع عشر والثامن عشر",
+    "الإمبراطورية العثمانية والمغرب العربي في القرن الثامن عشر",
+    "الثورة الصناعية وتركيز الاقتصاد الرأسمالي في القرن التاسع عشر",
+    "النهضة العربية الحديثة وتطور الإيالة التونسية في القرن التاسع عشر",
+])
+_H3_SCI = _axis_only([
+    "التحولات الفكرية والاقتصادية والاجتماعية في أوروبا في العصر الحديث",
+    "أزمة الإيالة التونسية في القرن التاسع عشر",
+    "أزمات القرن العشرين وتحولاته",
+])
+
+_G2_LET = _axis_only([
+    "المدن تنظّم المجال",
+    "تنظيم المجالات الريفية",
+    "شبكات النقل والاتصال ودورها في تنظيم المجال",
+    "التهيئة الترابية",
+])
+_G2_SCI = _axis_only([
+    "العالم العربي",
+    "البلاد التونسية",
+])
+_G3_LET = _axis_only([
+    "المجال والتنمية في العالم العربي",
+    "البلاد التونسية: دراسة عامة",
+    "أقاليم البلاد التونسية",
+])
+_G3_SCI = _axis_only([
+    "مجال عالمي مترابط ومتفاوت",
+    "الشمال: الأقطاب المتحكمة في المجال العالمي",
+    "الجنوب",
+])
+
+_EN2 = {
+    "Family life and relationships": [
+        "Family composition", "Feelings and love", "Cooperation and respect for others",
+    ],
+    "Science and technology": [
+        "Computers, Internet and multimedia", "Inventions and communications technologies", "Medicine, research and health",
+    ],
+    "Social problems": [
+        "Violence and youth problems", "Discrimination", "Poverty and unemployment",
+    ],
+    "Communicating with others": [
+        "Correspondence and e-mail", "Friendship and club membership",
+    ],
+    "Social life": [
+        "Travel and holidays", "Entertainment and hobbies", "Sports",
+    ],
+    "Education": [
+        "School life and exams", "Qualifications", "Distance learning",
+    ],
+    "Professional life": [
+        "Employment, jobs and careers", "Training and promotion",
+    ],
+    "Attitudes and values": [
+        "Civism and voluntary work", "Tolerance and democracy",
+    ],
+    "Rights and duties": [
+        "Human rights", "Equality and citizenship", "Law and justice",
+    ],
+    "Ecology": [
+        "Quality of life", "Environmental issues",
+    ],
+    "Media and arts": [
+        "Arts, cinema and music", "Newspapers, TV and libraries",
+    ],
+    "Grammar": [
+        "Present perfect and past progressive",
+        "Going to and will",
+        "Comparatives and superlatives",
+        "Passive voice",
+        "Reported speech",
+        "Conditional sentences",
+        "Modals",
+        "Relative clauses",
+        "Used to",
+    ],
+}
+_EN2_ECO = dict(_EN2)
+_EN2_ECO["Economics"] = [
+    "Industrial relations",
+    "Employment and training",
+    "Job hunting",
+    "Advertising",
+    "Offices and office work",
+    "Business correspondence",
+    "Purchasing power",
+    "Accountancy",
+]
+_EN2_ARTS = dict(_EN2)
+_EN2_ARTS["Arts"] = [
+    "Literary extracts",
+    "Poems",
+    "Short stories",
+    "Plays",
+]
+
+_EN3 = {
+    "Family life and relationships": [
+        "Family composition", "Family roles", "Generation gap",
+    ],
+    "Science and inventions": [
+        "Genetic engineering", "Inventions and experiments", "Scientific and medical research",
+    ],
+    "Technology": [
+        "Computers and mobile phones", "Multimedia and communications technologies", "New technology and daily life",
+    ],
+    "Entertainment": [
+        "Travel and holidays", "Leisure activities", "Sports",
+    ],
+    "Social problems": [
+        "Violence and youth problems", "Discrimination", "Poverty",
+    ],
+    "Relating to others": [
+        "Correspondence and e-mail", "Friendship", "Communities",
+    ],
+    "Education": [
+        "School life and exams", "Students’ rights and duties", "Autonomous learners",
+    ],
+    "Professional life": [
+        "Employment and careers", "Success and failure", "New types of jobs",
+    ],
+    "Attitudes and values": [
+        "Tolerance and solidarity", "Citizenship and human rights", "Leadership and great people",
+    ],
+    "Ecology": [
+        "Quality of life", "Environmental issues",
+    ],
+    "Media and arts": [
+        "Arts, cinema and music", "Newspapers, TV and libraries",
+    ],
+    "Grammar": [
+        "Present perfect versus simple past",
+        "Past perfect",
+        "Passive voice",
+        "Reported speech",
+        "Conditional sentences",
+        "Modals",
+        "Relative clauses",
+        "Indirect questions",
+        "Used to and would",
+        "Phrasal verbs",
+    ],
+}
+
+_FR2 = {
+    "L’oral": [
+        "Informer / s’informer",
+        "Présenter / exposer",
+        "Expliquer / justifier",
+        "Discuter : prise de position et débat",
+    ],
+    "La lecture": [
+        "Textes littéraires : extraits",
+        "Œuvres intégrales : nouvelles, récits biographiques et récits de fiction",
+        "Roman du XIXe et du XXe siècles",
+        "Théâtre du XXe siècle",
+        "Textes documentaires, textes journalistiques et bandes dessinées",
+    ],
+    "L’écriture": [
+        "Produire un texte explicatif",
+        "Produire un texte argumentatif",
+        "Résumer",
+        "Rendre compte",
+    ],
+}
+_FR3_LET = {
+    "L’oral": [
+        "Informer / s’informer",
+        "Présenter / exposer",
+        "Expliquer / justifier",
+        "Discuter : point de vue personnel et argumentation",
+    ],
+    "La lecture": [
+        "Roman",
+        "Théâtre",
+        "Poésie",
+        "Littérature d’idées",
+        "Œuvres intégrales : contes, nouvelles, roman et théâtre",
+    ],
+    "L’écriture": [
+        "Produire un texte explicatif",
+        "Produire un texte argumentatif",
+        "Résumer",
+        "Rendre compte",
+    ],
+}
+_FR3_SCI = {
+    "L’oral": [
+        "Informer / s’informer",
+        "Présenter / exposer",
+        "Expliquer / justifier",
+        "Discuter : point de vue personnel et argumentation",
+    ],
+    "La lecture": [
+        "Textes littéraires : extraits",
+        "Œuvres intégrales : une nouvelle ou un roman, et une pièce de théâtre",
+        "Documents scientifiques et techniques",
+        "Documents iconographiques",
+    ],
+    "L’écriture": [
+        "Produire un texte explicatif",
+        "Produire un texte argumentatif",
+        "Résumer",
+        "Rendre compte",
+    ],
+}
+
+_AR2_LET = {
+    "الأدب": [
+        "الشعر الجاهلي",
+        "الشعر في صدر الإسلام",
+        "الشعر في العصر الأموي",
+        "النثر في العصر الجاهلي",
+        "النثر في العصر الأموي",
+    ],
+    "المحفوظات": [
+        "محفوظات منتقاة من النصوص المتداولة في حصص الشرح والمطالعة",
+    ],
+    "المسائل الحضارية": [
+        "الصداقة والحب",
+        "التعاون والتنافس",
+        "العنف والتسامح",
+        "الرسالة العادية والرسالة الإلكترونية",
+        "الصحافة المكتوبة والصحافة المرئية",
+        "حوار الحضارات عند المفكرين العرب قديما",
+        "حوار الحضارات عند المفكرين العرب في العصر الحديث",
+    ],
+    "المطالعة": [
+        "الرواية: مختارات من روايات",
+        "القصص: مجموعات قصصية",
+        "المسرحيات",
+    ],
+    "اللغة": [
+        "صيغة الفعل وزمانه",
+        "الحروف المحددة للزمن",
+        "مفهوم الانقضاء وعدمه",
+        "مفهوم الوجوب والإمكان",
+        "الجملة المعبرة عن الشرط",
+        "الجذر والصيغ والأوزان",
+        "صيغ الأفعال المزيدة",
+        "أهم الأسماء المشتقة",
+    ],
+    "الإنتاج الكتابي": [
+        "الإنتاج الكتابي",
+    ],
+    "التعريب": [
+        "نصوص ميسرة غير طويلة",
+        "نصوص أدبية وحضارية",
+        "نصوص مكتوبة بفصحى سليمة",
+    ],
+}
+
+_I2_INFO = {
+    "Culture informatique": [
+        "Histoire de l’informatique",
+        "L’information : présentation et sécurité",
+        "Logiciels : présentation et domaines d’application",
+    ],
+    "Architecture d’un micro-ordinateur": [
+        "Composants internes",
+        "Périphériques d’entrée, de sortie et d’entrée/sortie",
+        "Unités de stockage",
+    ],
+    "Système d’exploitation et réseaux": [
+        "Système d’exploitation",
+        "Réseau local",
+    ],
+    "Éléments de multimédia": [
+        "Traitement de textes",
+        "Image, son et vidéo",
+    ],
+    "Internet": [
+        "Présentation d’Internet",
+        "Services d’Internet",
+        "Projet",
+    ],
+    "Éléments de présentation": [
+        "Création de diaporamas",
+        "Création de pages web",
+    ],
+    "Introduction à la programmation": [
+        "Étapes de résolution d’un problème",
+        "Structures de données",
+        "Structures de contrôle",
+        "Sous-programmes",
+    ],
+}
+_I2_ECO = {
+    "Culture informatique": [
+        "Historique de l’informatique",
+        "L’information : présentation et sécurité",
+        "Logiciels",
+    ],
+    "Architecture d’un micro-ordinateur": [
+        "Composants internes",
+        "Périphériques",
+        "Unités de stockage",
+    ],
+    "Système d’exploitation et réseaux": [
+        "Système d’exploitation",
+        "Réseau local",
+    ],
+    "Internet": [
+        "Présentation d’Internet",
+        "Services d’Internet",
+        "Projet",
+    ],
+    "Bureautique": [
+        "Traitement de textes",
+        "Tableur",
+    ],
+    "Éléments de présentation": [
+        "Création de diaporamas",
+        "Création de pages web",
+    ],
+    "Projet": [
+        "Projet multimédia",
+    ],
+}
+_I3_INFO = {
+    "Algorithmique et programmation": [
+        "Structures de données",
+        "Structures de contrôle",
+        "Sous-programmes",
+        "Algorithmes de tri et de recherche",
+        "Algorithmes d’arithmétique",
+        "Algorithmes d’approximation",
+    ],
+    "Technologies de l’information et de la communication": [
+        "Information et communication",
+        "Production électronique",
+        "Publication électronique",
+        "Projet : site web statique",
+    ],
+    "Systèmes d’exploitation": [
+        "Fonctions d’un système d’exploitation",
+        "Installation et configuration d’un système d’exploitation",
+    ],
+    "Réseaux": [
+        "Introduction aux réseaux",
+        "Protocoles réseaux",
+        "Équipements matériels",
+        "Configuration et administration d’un réseau local",
+    ],
+}
+_I3_SCI = {
+    "Introduction à l’informatique": [
+        "Définitions",
+        "Domaines d’application",
+    ],
+    "Architecture d’un micro-ordinateur": [
+        "Unité centrale",
+        "Périphériques et supports de stockage",
+    ],
+    "Système d’exploitation": [
+        "Présentation et types",
+        "Principales fonctionnalités",
+    ],
+    "Réseaux": [
+        "Réseaux informatiques",
+        "Internet",
+    ],
+    "Démarche de résolution": [
+        "Étapes de résolution",
+        "Analyse modulaire",
+    ],
+    "Structures de données": [
+        "Constantes, variables et types de données",
+    ],
+    "Structures de contrôle simples": [
+        "Entrée, affectation et sortie",
+    ],
+    "Structures de contrôle": [
+        "Structures conditionnelles",
+        "Structures itératives complètes",
+    ],
+}
+_I3_ECO = {
+    "Publication électronique": [
+        "Traitement de textes",
+        "Tableur",
+    ],
+    "Éléments de présentation": [
+        "Présentation",
+    ],
+    "Internet": [
+        "Internet",
+    ],
+    "Base de données": [
+        "Base de données",
+    ],
+}
+
+_T2_SCI = {
+    "Analyse fonctionnelle d’un système technique": [
+        "Modélisation d’un système technique",
+        "Analyse fonctionnelle structurée",
+        "GRAFCET",
+    ],
+    "Définition graphique d’un produit": [
+        "Dessin d’ensemble",
+        "Cotation fonctionnelle",
+        "Dessin de définition d’une pièce",
+    ],
+    "Comportement des matériaux": [
+        "Caractéristiques mécaniques",
+        "Traction simple",
+    ],
+    "Fonctions logiques universelles": [
+        "Fonctions NOR et NAND",
+        "Fonction mémoire",
+    ],
+    "Étude des solutions constructives": [
+        "Liaisons mécaniques",
+        "Représentation d’une solution constructive",
+    ],
+    "Fonctions électroniques": [
+        "Fonction commutation par transistor",
+    ],
+}
+_T2_INFO = {
+    "Analyse fonctionnelle d’un système": [
+        "Fonction globale d’un produit",
+        "Fonctionnement d’un système technique",
+    ],
+    "Systèmes de numération et codes": [
+        "Codage binaire et hexadécimal",
+        "Arithmétique binaire",
+    ],
+    "Définition graphique d’un produit": [
+        "Lecture d’un dessin d’ensemble",
+        "Extraction d’un composant",
+    ],
+    "Fonctions logiques universelles": [
+        "Fonctions logiques universelles",
+        "Logigramme",
+    ],
+    "Systèmes combinatoires": [
+        "Simplification d’équations logiques",
+        "Système combinatoire",
+    ],
+    "Éléments de transmission": [
+        "Chaîne de transmission de mouvement",
+    ],
+    "Fonction commutation": [
+        "Fonctions électroniques à base de transistors",
+    ],
+}
+_T3_MECA = {
+    "Analyse fonctionnelle": [
+        "Analyse fonctionnelle externe d’un produit",
+        "Cahier des charges fonctionnel",
+    ],
+    "Analyse structurelle": [
+        "Définition des éléments d’un produit",
+        "Liaisons mécaniques",
+        "Transmission de mouvement",
+    ],
+    "Analyse comportementale": [
+        "Comportement statique du solide indéformable",
+        "Comportement du solide déformable",
+    ],
+}
+_T3_ELEC = {
+    "Automatique": [
+        "Analyse fonctionnelle interne d’un produit",
+        "Microcontrôleurs",
+        "Notions d’asservissement linéaire",
+    ],
+    "Électrotechnique": [
+        "Moteur à courant continu",
+        "Moteur pas à pas à aimant permanent",
+    ],
+    "Électronique": [
+        "Amplificateurs linéaires intégrés",
+    ],
+}
+
+PROGRAMMES["الرياضيات"]["الثانية ثانوي"] = {
+    "*": _M2_SCI,
+    "علوم تجريبية": _M2_SCI,
+    "علوم الإعلامية": _M2_SCI,
+    "تقنية": _M2_SCI,
+    "رياضيات": _M2_SCI,
+    "اقتصاد وتصرف": _M2_ECO,
+    "آداب": _M2_LET,
+    "رياضة": {},
+}
+PROGRAMMES["الرياضيات"]["الثالثة ثانوي"] = {
+    "*": _M3_SCI,
+    "رياضيات": _M3_MATH,
+    "علوم تجريبية": _M3_SCI,
+    "تقنية": _M3_SCI,
+    "علوم الإعلامية": _M3_INFO,
+    "اقتصاد وتصرف": _M3_ECO,
+    "آداب": _M3_LET,
+    "رياضة": {},
+}
+
+PROGRAMMES.setdefault("الفيزياء", {})
+PROGRAMMES["الفيزياء"]["الثانية ثانوي"] = {
+    "*": _P2_SCI,
+    "علوم تجريبية": _P2_SCI,
+    "تقنية": _P2_SCI,
+    "رياضيات": _P2_SCI,
+    "علوم الإعلامية": _P2_INFO,
+    "رياضة": {},
+}
+PROGRAMMES["الفيزياء"]["الثالثة ثانوي"] = {
+    "*": _P3_SCI,
+    "علوم تجريبية": _P3_SCI,
+    "رياضيات": _P3_MATH,
+    "تقنية": _P3_TECH,
+    "علوم الإعلامية": _P3_INFO,
+    "رياضة": {},
+}
+
+PROGRAMMES.setdefault("علوم الحياة والأرض", {})
+PROGRAMMES["علوم الحياة والأرض"]["الثانية ثانوي"] = {
+    "*": _S2_SCI,
+    "علوم تجريبية": _S2_SCI,
+    "رياضيات": _S2_SCI,
+    "تقنية": _S2_SCI,
+    "آداب": _S2_LET,
+    "اقتصاد وتصرف": _S2_LET,
+    "رياضة": {},
+}
+PROGRAMMES["علوم الحياة والأرض"]["الثالثة ثانوي"] = {
+    "*": _S3_SCI,
+    "علوم تجريبية": _S3_SCI,
+    "رياضيات": _S3_MATH,
+    "تقنية": _S3_SCI,
+    "آداب": _S3_LET,
+    "اقتصاد وتصرف": _S3_LET,
+    "رياضة": {},
+}
+
+PROGRAMMES.setdefault("التاريخ", {})
+PROGRAMMES["التاريخ"]["الثانية ثانوي"] = {
+    "*": _H2_SCI,
+    "آداب": _H2_LET,
+    "اقتصاد وتصرف": _H2_LET,
+    "علوم تجريبية": _H2_SCI,
+    "رياضيات": _H2_SCI,
+    "تقنية": _H2_SCI,
+    "علوم الإعلامية": _H2_SCI,
+}
+PROGRAMMES["التاريخ"]["الثالثة ثانوي"] = {
+    "*": _H3_SCI,
+    "آداب": _H3_LET,
+    "اقتصاد وتصرف": _H3_LET,
+    "علوم تجريبية": _H3_SCI,
+    "رياضيات": _H3_SCI,
+    "تقنية": _H3_SCI,
+    "علوم الإعلامية": _H3_SCI,
+}
+
+PROGRAMMES.setdefault("الجغرافيا", {})
+PROGRAMMES["الجغرافيا"]["الثانية ثانوي"] = {
+    "*": _G2_SCI,
+    "آداب": _G2_LET,
+    "اقتصاد وتصرف": _G2_LET,
+    "علوم تجريبية": _G2_SCI,
+    "رياضيات": _G2_SCI,
+    "تقنية": _G2_SCI,
+    "علوم الإعلامية": _G2_SCI,
+}
+PROGRAMMES["الجغرافيا"]["الثالثة ثانوي"] = {
+    "*": _G3_SCI,
+    "آداب": _G3_LET,
+    "اقتصاد وتصرف": _G3_LET,
+    "علوم تجريبية": _G3_SCI,
+    "رياضيات": _G3_SCI,
+    "تقنية": _G3_SCI,
+    "علوم الإعلامية": _G3_SCI,
+}
+
+PROGRAMMES.setdefault("اللغة الإنجليزية", {})
+PROGRAMMES["اللغة الإنجليزية"]["الثانية ثانوي"] = {
+    "*": _EN2,
+    "آداب": _EN2_ARTS,
+    "اقتصاد وتصرف": _EN2_ECO,
+    "علوم تجريبية": _EN2,
+    "رياضيات": _EN2,
+    "تقنية": _EN2,
+    "علوم الإعلامية": _EN2,
+}
+PROGRAMMES["اللغة الإنجليزية"]["الثالثة ثانوي"] = _share(_EN3, [
+    "آداب", "اقتصاد وتصرف", "علوم تجريبية", "رياضيات", "تقنية", "علوم الإعلامية",
+])
+
+PROGRAMMES.setdefault("اللغة الفرنسية", {})
+PROGRAMMES["اللغة الفرنسية"]["الثانية ثانوي"] = _share(_FR2, [
+    "آداب", "اقتصاد وتصرف", "علوم تجريبية", "رياضيات", "تقنية", "علوم الإعلامية",
+])
+PROGRAMMES["اللغة الفرنسية"]["الثالثة ثانوي"] = {
+    "*": _FR3_SCI,
+    "آداب": _FR3_LET,
+    "اقتصاد وتصرف": _FR3_SCI,
+    "علوم تجريبية": _FR3_SCI,
+    "رياضيات": _FR3_SCI,
+    "تقنية": _FR3_SCI,
+    "علوم الإعلامية": _FR3_SCI,
+}
+
+_AR2 = PROGRAMMES.get("اللغة العربية", {}).get("الثانية ثانوي", {})
+_AR2 = dict(_AR2)
+_AR2["آداب"] = _AR2_LET
+PROGRAMMES.setdefault("اللغة العربية", {})["الثانية ثانوي"] = _AR2
+
+PROGRAMMES.setdefault("الإعلامية", {})
+PROGRAMMES["الإعلامية"]["الثانية ثانوي"] = {
+    "*": _I2_INFO,
+    "علوم الإعلامية": _I2_INFO,
+    "علوم تجريبية": _I2_INFO,
+    "رياضيات": _I2_INFO,
+    "تقنية": _I2_INFO,
+    "آداب": _I2_ECO,
+    "اقتصاد وتصرف": _I2_ECO,
+}
+PROGRAMMES["الإعلامية"]["الثالثة ثانوي"] = {
+    "*": _I3_SCI,
+    "علوم الإعلامية": _I3_INFO,
+    "علوم تجريبية": _I3_SCI,
+    "رياضيات": _I3_SCI,
+    "تقنية": _I3_SCI,
+    "اقتصاد وتصرف": _I3_ECO,
+}
+
+PROGRAMMES.setdefault("التكنولوجيا", {})
+PROGRAMMES["التكنولوجيا"]["الثانية ثانوي"] = {
+    "*": _T2_SCI,
+    "علوم تجريبية": _T2_SCI,
+    "علوم الإعلامية": _T2_INFO,
+    "تقنية": _T2_SCI,
+}
+PROGRAMMES["التكنولوجيا"]["الثالثة ثانوي"] = {
+    "*": _T3_MECA,
+    "تقنية": _T3_MECA,
+}
+
+
 def lesson_program(subject, grade, section=None):
     subject = normalize_subject(subject)
     if not subject_taught(subject, grade, section):
