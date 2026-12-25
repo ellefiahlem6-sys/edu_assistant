@@ -33,12 +33,19 @@ log = logging.getLogger("edu-assistant")
 DEFAULT_MODEL = "gpt-6.1-sol"
 DEFAULT_VISION_MODEL = "gpt-6.1-terra"
 FALLBACK_MODEL = "gpt-4o"  # يُستعمل تلقائياً إن لم يتوفر النموذج في حسابك
-DB_PATH = "history.db"
+DB_PATH = os.environ.get("DB_PATH", "history.db")
 
-# ---- المحاولات المجانية: أوقفناها للتجربة. ضعها True عند ربط الدفع ----
-LIMITS_ENABLED = False
-GUEST_FREE = 0
-MEMBER_FREE = 30
+# ---- الحد الشهري المجاني. الدفع نفسه مؤجّل إلى ما بعد الإطلاق ----
+LIMITS_ENABLED = True
+LESSON_FREE = 12
+EXAM_FREE = 6
+PAPER_FREE = 30
+GUEST_LESSON = 1
+GUEST_EXAM = 1
+GUEST_PAPER = 6
+PHOTO_KEEP_DAYS = 14
+LIMIT_DAY_MSG = "بلغت حد هذا الشهر. مكتبك محفوظ. للاشتراك ومتابعة التحضير والتصحيح، اترك بريدك."
+GUEST_LIMIT_MSG = "جرّبت المكتب. ادخل ببريدك ليحفظ عملك وتتابع التحضير والتصحيح."
 
 IMG_TYPES = ["png", "jpg", "jpeg"]
 DOC_TYPES = ["docx", "xlsx", "xls", "csv", "txt", "pdf", "pptx"]
@@ -1021,6 +1028,17 @@ def init_db():
             c.execute("ALTER TABLE accounts ADD COLUMN profile TEXT")
         except sqlite3.OperationalError:
             pass
+    for _col, _decl in (
+        ("lessons_used", "INTEGER DEFAULT 0"),
+        ("exams_used", "INTEGER DEFAULT 0"),
+        ("papers_used", "INTEGER DEFAULT 0"),
+        ("usage_month", "TEXT"),
+        ("grade_class", "TEXT"),
+    ):
+        try:
+            c.execute(f"ALTER TABLE accounts ADD COLUMN {_col} {_decl}")
+        except Exception:
+            pass
     try:
         c.execute("ALTER TABLE sessions ADD COLUMN desk TEXT")
     except Exception:
@@ -1257,7 +1275,32 @@ def _desk_snapshot():
         "class_name": st.session_state.get("class_name") or "",
         "grade_rows": _json_safe(st.session_state.get("grades") or []),
         "grade_pending": _pack_pending(st.session_state.get("_grade_pending")),
+        "photo_saved_at": _photo_saved_at(),
     }
+
+
+def _student_photos_present():
+    pending = st.session_state.get("_grade_pending") or {}
+    return bool(st.session_state.get("calib_bag") or st.session_state.get("grade_bag") or pending.get("pages"))
+
+
+def _photo_saved_at():
+    if not _student_photos_present():
+        st.session_state.pop("photo_saved_at", None)
+        return ""
+    if not st.session_state.get("photo_saved_at"):
+        st.session_state.photo_saved_at = datetime.now().isoformat(timespec="seconds")
+    return st.session_state.photo_saved_at
+
+
+def _photos_expired(saved_at):
+    if not saved_at:
+        return False
+    try:
+        saved = datetime.fromisoformat(str(saved_at))
+    except ValueError:
+        return False
+    return (datetime.now() - saved).days >= PHOTO_KEEP_DAYS
 
 
 _SHOT_KEYS = ("exam_src", "barem_src", "prep_lesson", "prep_exam", "exam_past", "chat_lesson", "chat_exam")
@@ -2777,27 +2820,114 @@ def extract_grading_method(papers):
 
 
 # =====================================================================
-# المحاولات (معطّلة حالياً)
+# الحد الشهري
 # =====================================================================
-def credits_left():
+def _month_key():
+    return datetime.now().strftime("%Y-%m")
+
+
+def _quota_caps():
     u = st.session_state.user
-    if u["email"]:
-        return max(MEMBER_FREE - get_used(u["email"]), 0)
-    return max(GUEST_FREE - st.session_state.get("guest_used", 0), 0)
+    if u.get("email"):
+        return {"lesson": LESSON_FREE, "exam": EXAM_FREE, "paper": PAPER_FREE}
+    return {"lesson": GUEST_LESSON, "exam": GUEST_EXAM, "paper": GUEST_PAPER}
+
+
+def account_usage(email):
+    month = _month_key()
+    conn = db()
+    row = conn.execute(
+        "SELECT lessons_used, exams_used, papers_used, usage_month, grade_class FROM accounts WHERE email=?",
+        (email,),
+    ).fetchone()
+    if not row or (row[3] or "") != month:
+        conn.execute(
+            "UPDATE accounts SET lessons_used=0, exams_used=0, papers_used=0, usage_month=?, grade_class=? WHERE email=?",
+            (month, "", email),
+        )
+        conn.commit()
+        conn.close()
+        return {"lesson": 0, "exam": 0, "paper": 0, "grade_class": ""}
+    conn.close()
+    return {
+        "lesson": int(row[0] or 0),
+        "exam": int(row[1] or 0),
+        "paper": int(row[2] or 0),
+        "grade_class": str(row[4] or ""),
+    }
+
+
+def quota_used(kind):
+    u = st.session_state.user
+    if u.get("email"):
+        return account_usage(u["email"]).get(kind, 0)
+    return int(st.session_state.get(f"guest_{kind}_used", 0))
+
+
+def quota_left(kind):
+    return max(_quota_caps()[kind] - quota_used(kind), 0)
+
+
+def require_quota(kind, n=1):
+    if not LIMITS_ENABLED:
+        return True
+    if quota_left(kind) < n:
+        st.warning(LIMIT_DAY_MSG if st.session_state.user.get("email") else GUEST_LIMIT_MSG)
+        return False
+    if kind == "paper" and st.session_state.user.get("email"):
+        locked = account_usage(st.session_state.user["email"]).get("grade_class") or ""
+        current = str(st.session_state.get("class_name") or "").strip()
+        if locked and current and locked != current:
+            st.warning("تصحيح هذا الشهر لقسم واحد. أكمل القسم الذي بدأته، أو انتظر الشهر القادم.")
+            return False
+    return True
+
+
+def consume_quota(kind, n=1):
+    if not LIMITS_ENABLED or n <= 0:
+        return
+    u = st.session_state.user
+    if u.get("email"):
+        account_usage(u["email"])
+        col = {"lesson": "lessons_used", "exam": "exams_used", "paper": "papers_used"}[kind]
+        conn = db()
+        conn.execute(f"UPDATE accounts SET {col} = {col} + ? WHERE email=?", (n, u["email"]))
+        if kind == "paper":
+            current = str(st.session_state.get("class_name") or "").strip()
+            if current:
+                conn.execute(
+                    "UPDATE accounts SET grade_class=? WHERE email=? AND (grade_class IS NULL OR grade_class='')",
+                    (current, u["email"]),
+                )
+        conn.commit()
+        conn.close()
+    else:
+        key = f"guest_{kind}_used"
+        st.session_state[key] = int(st.session_state.get(key, 0)) + n
+
+
+def quota_line():
+    if not LIMITS_ENABLED:
+        return ""
+    if not st.session_state.user.get("email"):
+        return "تجربة الزائر: جذاذة واحدة، وفرض واحد، وتصحيح حتى 6 أوراق. بعدها يحفظ البريد مكتبك."
+    left_l, left_e, left_p = quota_left("lesson"), quota_left("exam"), quota_left("paper")
+    if left_l == 0 and left_e == 0 and left_p == 0:
+        return LIMIT_DAY_MSG
+    bits = []
+    if left_l <= 3:
+        bits.append(f"بقي لك {left_l} جذاذات هذا الشهر.")
+    if left_e <= 2:
+        bits.append(f"بقي لك {left_e} فروض هذا الشهر.")
+    if left_p <= 5:
+        bits.append(f"بقي لك تصحيح {left_p} أوراق هذا الشهر.")
+    if bits:
+        return " ".join(bits)
+    return "هذا الشهر: 12 جذاذة، و6 فروض، وتصحيح قسم واحد في حدود 30 ورقة."
 
 
 def require_credit(n=1):
-    if not LIMITS_ENABLED:
-        return True
-    u = st.session_state.user
-    if credits_left() < n:
-        st.warning("انتهت المحاولات المجانية. للاستمرار سجّل ببريدك أو فعّل الاشتراك.")
-        return False
-    if u["email"]:
-        add_used(u["email"], n)
-    else:
-        st.session_state.guest_used = st.session_state.get("guest_used", 0) + n
-    return True
+    return require_quota("lesson", n)
 
 
 # =====================================================================
@@ -3272,9 +3402,9 @@ def render_message(m):
             st.image(b, width=260)
 
 
-def run_turn(kind, text, raw_files, system_fn, turn_cls, temperature):
+def run_turn(kind, text, raw_files, system_fn, turn_cls, temperature, bill=False):
     mk, ik, dk = f"messages_{kind}", f"chat_id_{kind}", f"draft_{kind}"
-    if not require_credit():
+    if bill and not require_quota(kind):
         return
     files = [shrink(f.getvalue()) for f in raw_files if is_image_name(f.name)]
     doc_texts = [(f.name, read_any(f.name, f.getvalue())) for f in raw_files if not is_image_name(f.name)]
@@ -3327,6 +3457,8 @@ def run_turn(kind, text, raw_files, system_fn, turn_cls, temperature):
             conn.execute("UPDATE chats SET title=? WHERE id=?", (str(data["title"]).strip()[:35], chat_id))
             conn.commit()
             conn.close()
+        if bill and kind in ("lesson", "exam"):
+            consume_quota(kind)
     st.rerun()
 
 
@@ -3345,6 +3477,7 @@ def workshop(kind, placeholder, system_fn, turn_cls, temperature, handle_forced=
                     "هذه صفحات أرفقتها. استخرج محتواها وابنِ عليه وفق طريقتي.",
                     grabbed,
                 )
+                st.session_state[f"bill_turn_{kind}"] = True
                 st.session_state[f"_shots_chat_{kind}"] = []
                 st.rerun()
     box = st.container(height=280, border=True)
@@ -3363,7 +3496,8 @@ def workshop(kind, placeholder, system_fn, turn_cls, temperature, handle_forced=
             text = str(prompt)
         text = text.strip()
         raw_files = norm_files(list(getattr(prompt, "files", None) or []), IMG_TYPES + DOC_TYPES)
-    run_turn(kind, text, raw_files, system_fn, turn_cls, temperature)
+    bill = bool(st.session_state.pop(f"bill_turn_{kind}", False)) or not st.session_state.get(f"draft_{kind}")
+    run_turn(kind, text, raw_files, system_fn, turn_cls, temperature, bill=bill)
 
 
 # =====================================================================
@@ -3462,7 +3596,7 @@ def preview_lesson(lang, attach):
             unsafe_allow_html=True,
         )
         return
-    st.caption("المسودة جاهزة. عدّلها على الورقة، ثم حمّلها. القرار يبقى لك.")
+    st.caption("المسودة جاهزة. عدّلها على الورقة، ثم حمّلها.")
     ver = st.session_state.get("ver_lesson", 0)
     with st.expander("عدّل المسودة قبل التحميل", expanded=False):
         new_title = st.text_input("عنوان الدرس", value=d.get("title", ""), key=f"ed_lesson_title_{ver}")
@@ -3493,12 +3627,15 @@ def preview_lesson(lang, attach):
 
     # ---- عرض الدرس على الشاشة ----
     import hashlib
+    st.markdown("#### عرض الدرس على الشاشة")
+    st.caption("الشرائح للتلاميذ. تُبنى بضغطة واحدة، ثم تبقى هنا. بناؤها يُحسب من حد الجذاذات.")
     _h = hashlib.md5(json.dumps(d, sort_keys=True, ensure_ascii=False).encode("utf-8")).hexdigest()
-    if st.button("🖥️ اعرض الدرس على الشاشة", key="show_slides", use_container_width=True):
-        if require_credit(1):
+    if st.button("اعرض الدرس على الشاشة", key="show_slides", use_container_width=True):
+        if require_quota("lesson"):
             with st.spinner("أجهّز شرائح العرض..."):
                 try:
                     st.session_state["lesson_deck"] = (_h, make_deck(d, lang).model_dump())
+                    consume_quota("lesson")
                 except Exception as e:
                     log.exception("make_deck")
                     st.error(friendly_error(e))
@@ -3532,20 +3669,20 @@ def preview_lesson(lang, attach):
                     b3.button("🗑️", key=f"dk_del_{_v}_{i}", on_click=_deck_op, args=("del", i))
             st.button("➕ أضف شريحة", key=f"dk_add_{_v}", on_click=_deck_op, args=("add",))
             _ask = st.text_input("أو اطلب تعديلاً بالكلام", placeholder="مثال: اختصر الشرائح، أضف مثالاً، بسّط اللغة", key=f"dk_ask_{_v}")
-            if st.button("طبّق التعديل", key=f"dk_apply_{_v}") and _ask.strip():
-                if require_credit(1):
-                    with st.spinner("أعدّل الشرائح..."):
-                        try:
-                            _nd = parse_structured(
-                                [{"role": "system", "content": f"عدّل شرائح العرض حسب طلب الأستاذ فقط، وأبقِ البنية نفسها. اللغة: {lang}."},
-                                 {"role": "user", "content": json.dumps(_deck, ensure_ascii=False) + "\n\nالطلب: " + _ask}],
-                                SlideDeck, 0.3, kind="text", effort="low")
-                            st.session_state["lesson_deck"] = (_h, _nd.model_dump())
-                            st.session_state["deck_ver"] = _v + 1
-                            st.rerun()
-                        except Exception as e:
-                            log.exception("deck edit")
-                            st.error(friendly_error(e))
+            if st.button("طبّق التعديل", key=f"dk_apply_{_v}") and _ask.strip() and require_quota("lesson"):
+                with st.spinner("أعدّل الشرائح..."):
+                    try:
+                        _nd = parse_structured(
+                            [{"role": "system", "content": f"عدّل شرائح العرض حسب طلب الأستاذ فقط، وأبقِ البنية نفسها. اللغة: {lang}."},
+                             {"role": "user", "content": json.dumps(_deck, ensure_ascii=False) + "\n\nالطلب: " + _ask}],
+                            SlideDeck, 0.3, kind="text", effort="low")
+                        st.session_state["lesson_deck"] = (_h, _nd.model_dump())
+                        consume_quota("lesson")
+                        st.session_state["deck_ver"] = _v + 1
+                        st.rerun()
+                    except Exception as e:
+                        log.exception("deck edit")
+                        st.error(friendly_error(e))
         _html = build_slides_html(_sd[1], lang, doc_meta(), accent_for("lesson"))
         try:
             import streamlit.components.v1 as components
@@ -3663,7 +3800,7 @@ def preview_exam(lang, meta, target, attach):
 
     with st.expander("نسخة ثانية للقسم", expanded=False):
         if st.button("ابنِ نسخة B", use_container_width=True):
-            if require_credit():
+            if require_quota("exam"):
                 with st.spinner("جاري بناء النسخة B..."):
                     try:
                         b = parse_structured(
@@ -3675,6 +3812,7 @@ def preview_exam(lang, meta, target, attach):
                         if abs(exam_total(b) - target) > 0.01:
                             rescale_points(b, target)
                         st.session_state.exam_b = b
+                        consume_quota("exam")
                     except Exception as e:
                         log.exception("version B")
                         st.error(friendly_error(e))
@@ -3705,6 +3843,9 @@ def email_box(key):
 
 
 PRIVACY_TEXT = """
+- جذاذاتك وفروضك وعلاماتك تبقى ما دام حسابك موجوداً.
+- صور أوراق التلاميذ تُحفظ 14 يوماً ثم تُحذف. العلامات تبقى.
+- أوراقك لا تُستخدم لتدريب عام.
 - يُرسَل نص طلباتك وصور الوثائق التي ترفعها إلى خدمة ذكاء اصطناعي خارجية (OpenAI) لمعالجتها فقط.
 - نحفظ بريدك وملفك البيداغوجي ومحادثاتك لنوفّر لك الخدمة وتجدها لاحقاً.
 - قائمة أسماء القسم تُحفظ في جلستك فقط ولا تُرسَل للذكاء الاصطناعي إلا إذا اخترت أن يقرأ الاسم من الورقة. اختر «حسب ترتيب الرفع» لإبقاء الأسماء عندك. لا تُدخل معطيات حساسة أخرى عن التلاميذ.
@@ -3766,7 +3907,7 @@ st.markdown("""<style>
 .desk-hero {
   background: #1a2744; color: #f6f1e8; border-radius: 20px; padding: 22px 24px 18px;
   margin: 4px 0 16px; border-bottom: 3px solid #c4a35a; }
-.desk-hero .kicker { color: #c4a35a !important; font-weight: 700; font-size: 13px; letter-spacing: .04em; }
+.desk-hero .kicker { color: #c4a35a !important; font-weight: 700; font-size: 13px; }
 .desk-hero h2 { color: #ffffff !important; margin: 6px 0 6px; font-size: 28px; }
 .desk-hero p { color: #f6f1e8 !important; margin: 0; font-size: 16px; line-height: 1.7; }
 .empty-desk {
@@ -3785,7 +3926,7 @@ st.markdown("""<style>
 .ready-strip strong { color: #1a2744; }
 .ready-strip span { color: #5c5346; }
 [data-testid="stHeader"] { background: transparent; }
-h1, h2, h3 { color: var(--ink) !important; letter-spacing: -0.02em; }
+h1, h2, h3 { color: var(--ink) !important; }
 .hero-card, .hero-card h1, .hero-card h2, .hero-card p, .hero-card span, .hero-card div,
 .hero-card [data-testid="stMarkdownContainer"] p, .hero-card [data-testid="stMarkdownContainer"] span,
 .hero-card h1 span { color: #f6f1e8 !important; }
@@ -4041,6 +4182,13 @@ section[data-testid="stSidebar"] textarea {
 [data-testid="stMarkdownContainer"] .empty-desk p { color: #5c5346 !important; }
 [data-testid="stMarkdownContainer"] .paper-card .paper-kicker { color: #8E1B2C !important; }
 [data-testid="stMarkdownContainer"] .paper-card h3 { color: #1a2744 !important; }
+.stApp, [data-testid="stMarkdownContainer"] p { font-size: 16px; line-height: 1.7; }
+.stButton > button, [data-testid="stBaseButton-secondary"] { min-height: 48px !important; }
+button[kind="primary"], [data-testid="stBaseButton-primary"] { min-height: 56px !important; font-size: 18px !important; }
+[data-testid="stTextInput"] input, [data-testid="stSelectbox"] div[data-baseweb="select"] { min-height: 48px; }
+@media (max-width: 768px) {
+  .stButton > button { width: 100%; }
+}
 </style>""", unsafe_allow_html=True)
 
 st.html(
@@ -4101,9 +4249,9 @@ if "user" not in st.session_state:
 if "user" not in st.session_state:
     st.markdown(
         """<div class="hero-card" style="background:#1a2744;color:#f6f1e8;border-radius:20px;padding:28px 26px 22px;margin-bottom:18px">
-        <div style="color:#c4a35a;font-weight:700;letter-spacing:.04em;font-size:13px">من السابعة أساسي إلى البكالوريا · كل الاختصاصات</div>
+        <div style="color:#c4a35a;font-weight:700;font-size:13px">من السابعة أساسي إلى البكالوريا · كل الاختصاصات</div>
         <h1 style="color:#ffffff !important;margin:8px 0 6px;font-size:34px">مكتبك البيداغوجي</h1>
-        <p style="margin:0;font-size:18px;line-height:1.7;color:#f6f1e8 !important">تختار الدرس، فتخرج الجذاذة بأسلوبك. تعدّلها، تعتمدها، ثم تطبعها. الوقت يبقى لك ولتلاميذك.</p>
+        <p style="margin:0;font-size:18px;line-height:1.7;color:#f6f1e8 !important">حضّر حصتك. القرار يبقى لك.</p>
         </div>""",
         unsafe_allow_html=True,
     )
@@ -4118,7 +4266,7 @@ if "user" not in st.session_state:
         st.query_params["s"] = st.session_state["_tok"]
         st.rerun()
     st.caption("بالدخول أنت توافق على سياسة الخصوصية، وتبقى مسؤولاً عن استعمال أسماء تلاميذك وفق ضوابط مؤسستك.")
-    st.markdown("**بريدك يحفظ الجذاذات والفروض وجدول النقط. بلا كلمة سر.**")
+    st.markdown("**بريدك يحفظ مكتبك. بلا كلمة سر.**")
     email_box("landing")
     with st.expander("🔒 سياسة الخصوصية والاستعمال"):
         st.markdown(PRIVACY_TEXT)
@@ -4137,6 +4285,7 @@ if "pf_identity_ok" not in st.session_state:
 if not st.session_state.get("_desk_restored"):
     st.session_state._desk_restored = True
     _desk = session_load_desk(st.session_state.get("_tok") or "")
+    _photos_old = False
     if _desk.get("subject"):
         st.session_state.pf_subject = _desk["subject"]
         if _desk["subject"] in SUBJECT_CHOICES:
@@ -4205,12 +4354,19 @@ if not st.session_state.get("_desk_restored"):
         _restored_shots = _unpack_shot_bag(_shot_bag)
         if _restored_shots:
             st.session_state[f"_shots_{_shot_name}"] = _restored_shots
-    _calib_kept = _unpack_page_bag(_desk.get("calib_bag"))
-    if _calib_kept:
-        st.session_state.calib_bag = _calib_kept
-    _grade_kept = _unpack_page_bag(_desk.get("grade_bag"))
-    if _grade_kept:
-        st.session_state.grade_bag = _grade_kept
+    _photos_old = _photos_expired(_desk.get("photo_saved_at"))
+    if _photos_old:
+        st.session_state._photos_expired_notice = True
+        st.session_state.pop("photo_saved_at", None)
+    else:
+        if _desk.get("photo_saved_at"):
+            st.session_state.photo_saved_at = _desk.get("photo_saved_at")
+        _calib_kept = _unpack_page_bag(_desk.get("calib_bag"))
+        if _calib_kept:
+            st.session_state.calib_bag = _calib_kept
+        _grade_kept = _unpack_page_bag(_desk.get("grade_bag"))
+        if _grade_kept:
+            st.session_state.grade_bag = _grade_kept
     if isinstance(_desk.get("calib_cur"), int):
         st.session_state.calib_cur = _desk["calib_cur"]
     if str(_desk.get("class_name") or "").strip():
@@ -4218,7 +4374,7 @@ if not st.session_state.get("_desk_restored"):
     if isinstance(_desk.get("grade_rows"), list) and _desk["grade_rows"] and "grades" not in st.session_state:
         st.session_state.grades = _desk["grade_rows"]
     _pending_kept = _unpack_pending(_desk.get("grade_pending"))
-    if _pending_kept and _pending_kept.get("pages"):
+    if (not _photos_old) and _pending_kept and _pending_kept.get("pages"):
         st.session_state._grade_pending = _pending_kept
 if st.session_state.pop("_apply_prep_grade", False):
     _pg = st.session_state.get("prep_grade")
@@ -4304,12 +4460,12 @@ with st.sidebar:
             _end_session()
             st.rerun()
     else:
-        st.caption("👤 زائر — لن يُحفظ ملفك. ادخل ببريدك لحفظه.")
+        st.caption("👤 أنت زائر. ادخل ببريدك ليحفظ مكتبك.")
         if st.button("📧 دخول ببريدي", use_container_width=True):
             _end_session()
             st.rerun()
-    if LIMITS_ENABLED and user["email"]:
-        st.metric("🎟️ المحاولات المتبقية", credits_left())
+    if LIMITS_ENABLED:
+        st.caption(quota_line())
 
     st.divider()
     st.subheader("📋 بيانات المادة")
@@ -4420,7 +4576,12 @@ else:
                 st.warning("اكتب الاسم واسم المعهد قبل إخراج الورقة.")
 
 tab_lesson, tab_exam, tab_grader, tab_profile = st.tabs(["📄 جذاذاتي", "📝 فروضي", "🔍 تصحيح الأوراق", "👤 ملفي"])
-st.caption("اختر الدرس، راجع المسودة، ثم اعتمدها. اسمك وطريقتك يظهران على الورقة.")
+st.caption("اختر الدرس، راجع المسودة، ثم حمّلها.")
+if LIMITS_ENABLED:
+    st.caption(quota_line())
+st.caption("جذاذاتك وفروضك وعلاماتك تبقى ما دام حسابك موجوداً. صور أوراق التلاميذ تُحفظ 14 يوماً ثم تُحذف. أوراقك لا تُستخدم لتدريب عام.")
+if st.session_state.pop("_photos_expired_notice", False):
+    st.caption("حُذفت صور أوراق التلاميذ بعد 14 يوماً. العلامات بقيت.")
 
 
 # ---------- ملفي (يُنفَّذ أولاً لتكون القيم محدّثة) ----------
@@ -4661,7 +4822,7 @@ with tab_lesson:
         preview_lesson(LANG, False)
     _forced_lesson = st.session_state.pop("force_turn_lesson", None)
     if _forced_lesson:
-        run_turn("lesson", _forced_lesson[0], _forced_lesson[1], lesson_system, LessonTurn, prof("creativity"))
+        run_turn("lesson", _forced_lesson[0], _forced_lesson[1], lesson_system, LessonTurn, prof("creativity"), bill=True)
 
 # ---------- الامتحان ----------
 with tab_exam:
@@ -4672,7 +4833,7 @@ with tab_exam:
         f"""<div class="desk-hero">
         <div class="kicker">فرض اليوم · {_subj} · {_exam_grade}</div>
         <h2>{"راجع فرضك وسلّمه" if _has_exam else "حضّر فرضك"}</h2>
-        <p>{"الورقتان أمامك: ورقة التلميذ وورقة الإصلاح. عدّل ما لا يناسب قسمك، ثم حمّلهما. القرار يبقى لك." if _has_exam else "اختر الدروس ونوع الفرض. تخرج ورقة التلميذ وورقة الإصلاح معاً، وأنت تعدّلهما قبل الطباعة."}</p>
+        <p>{"راجع ورقة التلميذ وورقة الإصلاح قبل الطباعة." if _has_exam else "اختر الدروس ونوع الفرض. تخرج ورقة التلميذ وورقة الإصلاح معاً، وأنت تعدّلهما قبل الطباعة."}</p>
         </div>""",
         unsafe_allow_html=True,
     )
@@ -4862,7 +5023,7 @@ with tab_exam:
     _forced_exam = st.session_state.pop("force_turn_exam", None)
     if _forced_exam:
         run_turn("exam", _forced_exam[0], _forced_exam[1],
-                 lambda: exam_system(exam_title, exam_total_now), ExamTurn, min(prof("creativity"), 0.5))
+                 lambda: exam_system(exam_title, exam_total_now), ExamTurn, min(prof("creativity"), 0.5), bill=True)
 
 # ---------- المصحح ----------
 with tab_grader:
@@ -4879,7 +5040,7 @@ with tab_grader:
             st.session_state.class_size = int(_gs.get("class_size", 0) or 0)
             st.session_state.absent_n = int(_gs.get("absent", 0) or 0)
     st.subheader("تصحيح أوراق التلاميذ")
-    st.caption("العلامة تُقترح، وأنت تعتمدها وتكتبها على الورقة.")
+    st.caption("صوّر الورقة، راجع العلامة، ثم اعتمدها.")
     _top = st.container()
 
     def parse_roster(text, file):
@@ -5204,16 +5365,18 @@ with tab_grader:
                     st.session_state.calib_cam_open = False
                     st.rerun()
                 if n2.button("افهم طريقتي", type="primary", key="calib_go", use_container_width=True, disabled=ready_n < 3):
-                    with st.spinner("أقرأ علاماتك وملاحظاتك على الأوراق المصححة..."):
-                        try:
-                            papers = [_calib_pages(k) for k in range(_cn) if _calib_pages(k)]
-                            res = extract_grading_method(papers[:3])
-                            st.session_state.grading_method_draft = res
-                            st.session_state.grading_method_edit = res
-                            st.rerun()
-                        except Exception as e:
-                            log.exception("calib")
-                            st.error(friendly_error(e))
+                    if require_quota("paper", 3):
+                        with st.spinner("أقرأ علاماتك وملاحظاتك على الأوراق المصححة..."):
+                            try:
+                                papers = [_calib_pages(k) for k in range(_cn) if _calib_pages(k)]
+                                res = extract_grading_method(papers[:3])
+                                consume_quota("paper", 3)
+                                st.session_state.grading_method_draft = res
+                                st.session_state.grading_method_edit = res
+                                st.rerun()
+                            except Exception as e:
+                                log.exception("calib")
+                                st.error(friendly_error(e))
                 if st.session_state.get("grading_method_draft"):
                     if "grading_method_edit" not in st.session_state:
                         st.session_state.grading_method_edit = st.session_state.grading_method_draft
@@ -5448,7 +5611,7 @@ with tab_grader:
             st.warning("⚠️ الرجاء رفع ورقة واحدة على الأقل.")
         elif not barem:
             st.warning("⚠️ اعتمد سلّم الإصلاح قبل التصحيح.")
-        elif require_credit(_total_imgs):
+        elif require_quota("paper", max(_total_imgs, 1)):
             instr, max_note = grading_instructions, ""
             if current_grading_method():
                 instr += "\n\nطريقة الأستاذ المعتمدة:\n" + current_grading_method()
@@ -5606,6 +5769,7 @@ with tab_grader:
                         if "غير مؤكد" in note_ or "لا أستطيع قراءة" in note_:
                             q_["uncertain"] = True
                     results.append(d_)
+                    consume_quota("paper", 1)
                     st.session_state["_grade_pending"] = {
                         "pages": [g.getvalue() for g in grp],
                         "result": d_,
