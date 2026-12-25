@@ -23,12 +23,7 @@ from docx.shared import Inches, Mm, Pt
 from openai import OpenAI
 from pydantic import BaseModel
 
-try:
-    from programmes import lesson_program, subject_taught
-except Exception as _prog_import_error:
-    import streamlit as _st_import
-    _st_import.error(f"programmes import failed: {type(_prog_import_error).__name__}: {_prog_import_error}")
-    raise
+from programmes import lesson_program, subject_taught
 
 logging.basicConfig(level=logging.INFO)
 log = logging.getLogger("edu-assistant")
