@@ -23,7 +23,7 @@ from docx.shared import Inches, Mm, Pt
 from openai import OpenAI
 from pydantic import BaseModel
 
-from programmes import lesson_program
+from programmes import lesson_program, subject_taught
 
 logging.basicConfig(level=logging.INFO)
 log = logging.getLogger("edu-assistant")
@@ -4789,6 +4789,9 @@ with tab_lesson:
                             st.session_state.pop(lesson_key, None)
                         lesson_pick = st.selectbox("الدرس", lesson_options, key=lesson_key)
                         prep_title = st.text_input("اكتب الدرس", key="prep_lesson") if lesson_pick == "أكتب درساً آخر" else lesson_pick
+            elif not subject_taught(prof("subject"), prep_grade, prep_section):
+                st.caption("هذه المادة لا تُدرَّس في هذا المستوى. اختر مادة أخرى.")
+                prep_axis, prep_title = "", ""
             else:
                 st.caption("لهذا المستوى وهذه المادة تكتب المحور والدرس بنفسك.")
                 p1, p2 = st.columns(2)
@@ -4948,7 +4951,9 @@ with tab_exam:
             ex_custom = st.text_input("عنوان مخصص (اختياري)", key="ex_custom")
             hints = usable_hints(lesson_hints(prof("subject"), exam_grade, exam_section))
             lesson_choices = []
-            if hints:
+            if not subject_taught(prof("subject"), exam_grade, exam_section):
+                st.caption("هذه المادة لا تُدرَّس في هذا المستوى. اختر مادة أخرى.")
+            elif hints:
                 for axis, lessons in hints.items():
                     for lesson in lessons:
                         lesson_choices.append(f"{axis} — {lesson}")

@@ -1901,11 +1901,386 @@ for _subj, _grades in _P23.items():
 
 # شعبة الرياضة: لا تُعرض قائمة شعبة أخرى عند غياب قائمة حالية موثّقة.
 for _subj in ("الرياضيات", "الفيزياء", "علوم الحياة والأرض"):
-    PROGRAMMES.setdefault(_subj, {}).setdefault("البكالوريا", {})
-    PROGRAMMES[_subj]["البكالوريا"]["رياضة"] = {}
+    PROGRAMMES.setdefault(_subj, {})
+    for _grade in ("الثانية ثانوي", "الثالثة ثانوي", "البكالوريا"):
+        PROGRAMMES[_subj].setdefault(_grade, {})
+        PROGRAMMES[_subj][_grade]["رياضة"] = {}
+
+# مواد لا تُدرَّس في بعض المستويات.
+NOT_TAUGHT = {
+    "الفلسفة": {"السابعة أساسي", "الثامنة أساسي", "التاسعة أساسي", "الأولى ثانوي", "الثانية ثانوي"},
+    "الاقتصاد": {"السابعة أساسي", "الثامنة أساسي", "التاسعة أساسي", "الأولى ثانوي"},
+    "التصرف": {"السابعة أساسي", "الثامنة أساسي", "التاسعة أساسي", "الأولى ثانوي"},
+    "التربية المدنية": {"البكالوريا"},
+}
+
+
+def subject_taught(subject, grade, section=None):
+    subject = normalize_subject(subject)
+    grade = (grade or "").strip()
+    section = (section or "").strip()
+    if grade in NOT_TAUGHT.get(subject, set()):
+        return False
+    if subject == "التربية المدنية" and grade == "الثالثة ثانوي" and section not in ("", "—", "— بدون —", "آداب"):
+        return False
+    return True
+
+
+_PHILO_3_LETTRES = {
+    "مطلب التفكير: من اليومي إلى الفلسفي": [
+        "اليومي",
+        "الوعي بالمغالطات",
+        "إجرائيات التفكير: الأشكلة والتعريف والحجاج والدحض",
+        "إيتيقا التفكير: التعقل والحوار والنقد",
+        "تجربة الالتزام: شخصيات فكرية",
+        "دراسة مسترسلة لأثر فلسفي",
+    ],
+}
+_PHILO_3_OTHER = {
+    "مطلب التفكير: من اليومي إلى الفلسفي": [
+        "اليومي",
+        "الوعي بالمغالطات",
+        "إجرائيات التفكير: الأشكلة والتعريف والحجاج والدحض",
+        "تجربة الالتزام: شخصيات فكرية",
+    ],
+}
+PROGRAMMES["الفلسفة"]["الثالثة ثانوي"] = {
+    "*": _PHILO_3_OTHER,
+    "آداب": _PHILO_3_LETTRES,
+    "رياضيات": _PHILO_3_OTHER,
+    "علوم تجريبية": _PHILO_3_OTHER,
+    "علوم الإعلامية": _PHILO_3_OTHER,
+    "تقنية": _PHILO_3_OTHER,
+    "اقتصاد وتصرف": _PHILO_3_OTHER,
+    "رياضة": _PHILO_3_OTHER,
+}
+
+_ECO_2 = {
+    "L'économie, science des choix répondant au problème économique": [
+        "Le problème économique, les besoins et les biens économiques",
+        "La rareté des ressources, le choix, l'arbitrage et le coût d'opportunité",
+    ],
+    "L'économie, science des choix se traduisant par le comportement des acteurs économiques": [
+        "Le comportement individuel du consommateur",
+        "Le pouvoir d'achat et la consommation citoyenne",
+        "Le comportement individuel du producteur",
+        "La responsabilité sociale de l'entreprise",
+    ],
+    "Les agrégats économiques": [
+        "Le produit intérieur brut et le taux de croissance du PIB",
+        "La consommation des ménages, le niveau de vie, l'investissement et les dépenses publiques",
+    ],
+    "L'équilibre macroéconomique dans une économie ouverte": [
+        "Les exportations, les importations et le solde commercial",
+        "L'équilibre macroéconomique : Y + M = C + I + G + X",
+    ],
+}
+_ECO_3 = {
+    "Le fonctionnement du marché en concurrence pure et parfaite": [
+        "Le marché, la demande et la loi de la demande",
+        "L'offre et la loi de l'offre",
+        "L'équilibre du marché et le mécanisme d'ajustement",
+    ],
+    "Les limites du marché et le rôle de l'État": [
+        "La concurrence imparfaite : monopole et oligopole",
+        "Les défaillances du marché et le rôle de l'État",
+    ],
+    "Le marché des biens et services": [
+        "La consommation des ménages",
+        "L'investissement privé et les dépenses publiques",
+        "Les exportations, la production et les importations",
+    ],
+    "L'équilibre macroéconomique et l'effet des variations des agrégats": [
+        "L'équilibre macroéconomique en économie fermée",
+        "Les effets de la variation des composantes de la demande globale",
+    ],
+}
+_ECO_BAC = {
+    "Le comportement et l'équilibre du consommateur": [
+        "Les préférences du consommateur : utilité, courbes et carte d'indifférence",
+        "La contrainte budgétaire et la droite de budget",
+        "L'équilibre du consommateur et les fonctions de demande",
+    ],
+    "Le comportement et l'équilibre du producteur": [
+        "La fonction de production et les productivités marginales",
+        "Les isoquants, l'isocoût et l'équilibre du producteur",
+    ],
+    "La croissance économique et le développement durable": [
+        "La croissance économique, ses sources et ses limites",
+        "Le développement, le développement humain et le développement durable",
+    ],
+    "Les grands déséquilibres macroéconomiques et le rôle de l'État": [
+        "L'inflation et le taux d'inflation",
+        "Le chômage, le taux de chômage et la typologie du chômage",
+        "Le déficit extérieur et les opérations courantes",
+    ],
+}
+PROGRAMMES["الاقتصاد"] = {
+    "الثانية ثانوي": {"*": _ECO_2, "اقتصاد وتصرف": _ECO_2},
+    "الثالثة ثانوي": {"*": _ECO_3, "اقتصاد وتصرف": _ECO_3},
+    "البكالوريا": {"*": _ECO_BAC, "اقتصاد وتصرف": _ECO_BAC},
+}
+
+_GEST_2 = {
+    "Introduction à la gestion": [
+        "Définition, finalités et concepts fondamentaux de la gestion",
+        "Tâches et outils du gestionnaire",
+        "La notion d'opportunité",
+    ],
+    "L'entreprise : centre de décisions": [
+        "Présentation de l'entreprise : définition, rôles, classification et fonctions",
+        "Les partenaires de l'entreprise",
+        "L'information dans l'entreprise",
+        "La prise de décision",
+    ],
+    "Décisions d'achat": [
+        "Le processus d'achat",
+        "La facture : réception, saisie et règlement",
+    ],
+    "Décisions de production": [
+        "Le processus et l'organisation de la production",
+        "Le contrôle de la production : coût et résultat",
+    ],
+    "Décisions liées au personnel et décisions de ventes": [
+        "Le recrutement et la rémunération du personnel",
+        "Le processus de vente : prévision, provocation, réalisation et suivi",
+    ],
+    "Décisions d'investissement et de financement": [
+        "Les opérations d'investissement",
+        "Les sources et le choix de financement",
+    ],
+}
+_GEST_3 = {
+    "Module évaluation consolidation": [
+        "L'entreprise : organisation, environnement et prise de décisions",
+        "Le cycle d'exploitation",
+        "Le cycle d'investissement",
+    ],
+    "Fonction approvisionnement": [
+        "Les objectifs de la fonction approvisionnement",
+        "La gestion des achats et la facture",
+        "La gestion des stocks",
+    ],
+    "Fonction production": [
+        "Les objectifs et la préparation de la production",
+        "Les modes de production et le processus de fabrication",
+        "Le calcul des coûts et le contrôle de la production",
+    ],
+    "Fonction commerciale": [
+        "Les objectifs de la fonction commerciale et les prévisions des ventes",
+        "La provocation des ventes",
+        "L'exécution et le suivi des ventes",
+    ],
+    "Fonction ressources humaines et fonction financière": [
+        "Le recrutement, la formation et la rémunération",
+        "Les besoins et les moyens de financement",
+        "Le bilan comptable, le bilan fonctionnel et l'équilibre financier",
+    ],
+}
+_GEST_BAC = {
+    "Module évaluation consolidation": [
+        "Notions comptables et établissement du bilan",
+        "Structure de l'entreprise et système d'information",
+    ],
+    "Gestion de l'approvisionnement": [
+        "La valorisation des stocks : CMUP, FIFO, LIFO",
+        "L'analyse de l'évolution du stock",
+        "La gestion prévisionnelle des stocks",
+    ],
+    "Gestion de la production": [
+        "Le calcul des coûts complets et partiels",
+        "Le choix des quantités à fabriquer : produire ou sous-traiter",
+        "La comparaison entre les prévisions et les réalisations",
+        "Le lot économique",
+    ],
+    "Gestion commerciale et gestion des ressources humaines": [
+        "L'étude du marché",
+        "La provocation, l'exécution et le suivi des ventes",
+        "Les décisions relatives aux ressources humaines",
+    ],
+    "Gestion financière": [
+        "Le financement du cycle d'investissement",
+        "Le financement du cycle d'exploitation",
+        "L'analyse du bilan fonctionnel, les ratios et le tableau de financement",
+        "Plan, programmes, budgets et budget de trésorerie",
+    ],
+}
+PROGRAMMES["التصرف"] = {
+    "الثانية ثانوي": {"*": _GEST_2, "اقتصاد وتصرف": _GEST_2},
+    "الثالثة ثانوي": {"*": _GEST_3, "اقتصاد وتصرف": _GEST_3},
+    "البكالوريا": {"*": _GEST_BAC, "اقتصاد وتصرف": _GEST_BAC},
+}
+
+PROGRAMMES["التربية المدنية"]["الثانية ثانوي"] = {"*": {
+    "الدولة الديمقراطية والمجتمع المدني": [
+        "تقديم عام: مفهوم السلطة",
+        "خصائص السلطة السياسية حتى العصور الوسطى",
+        "أنظمة الحكم في المجتمعات الإسلامية",
+        "نشأة الدولة الديمقراطية الحديثة في الغرب",
+        "التجارب التحديثية في البلدان العربية",
+        "أسس الدولة الديمقراطية الحديثة",
+        "انهيار الأنظمة الكليانية والسير نحو النموذج الديمقراطي",
+    ],
+    "دولة القانون": [
+        "دولة القانون: مفهومها",
+        "وسائل دولة القانون وهيئاتها",
+    ],
+    "المجتمع المدني": [
+        "المجتمع المدني: مفهومه وأسسه",
+        "وسائل ومجالات اشتغال المجتمع المدني",
+        "المجتمع المدني والدولة",
+    ],
+}}
+PROGRAMMES["التربية المدنية"]["الثالثة ثانوي"] = {"آداب": {
+    "المواطن والمجتمع الدولي": [
+        "المجتمع الدولي ومبادئه",
+    ],
+    "المواطن صاحب حقوق على المستوى الدولي": [
+        "حقوق الإنسان: المفاهيم والآليات الدولية للحماية",
+        "حقوق الإنسان بين الكونية والخصوصية",
+        "حقوق الإنسان والتنمية المستدامة",
+    ],
+    "المواطن أمام التحديات الدولية الراهنة": [
+        "التفاوت بين الدول في الممارسة الديمقراطية",
+        "التفاوت العلمي والتكنولوجي",
+        "الفقر",
+        "النزاعات",
+        "التدهور البيئي",
+    ],
+}}
+
+_PE_ACTS = {
+    "أنشطة التعاون والتضاد": [
+        "الألعاب والرياضات الجماعية بالكرة: كرة اليد، كرة السلة، كرة القدم، الكرة الطائرة",
+        "أنشطة التضاد المزدوج: ألعاب المضرب، تنس الطاولة",
+    ],
+    "أنشطة القوى والدقة والهواء الطلق": [
+        "ألعاب القوى: الجري والقفز والرمي",
+        "السباحة الرياضية",
+        "أنشطة الهواء الطلق: سباق التوجيه، التسلق، المشي، الدراجة",
+        "أنشطة الدقة",
+    ],
+    "الأنشطة الفنية والجمبازية": [
+        "الأنشطة البدنية الفنية: الرقص وفنون السرك",
+        "الأنشطة الجمبازية: الأكروسبور والجمباز الرياضي",
+    ],
+}
+PROGRAMMES["التربية البدنية"] = {
+    grade: {"*": _PE_ACTS}
+    for grade in ("السابعة أساسي", "الثامنة أساسي", "التاسعة أساسي", "الأولى ثانوي", "الثانية ثانوي", "الثالثة ثانوي")
+}
+
+PROGRAMMES["التربية التشكيلية"] = {
+    "السابعة أساسي": {"*": {
+        "إنجاز أعمال تشكيلية ثنائية الأبعاد على علاقة بالتشخيص": [
+            "المكونات التشكيلية المختلفة للعمل",
+            "الصياغة التصويرية للعمل",
+            "الوسائط المادية المستخدمة وأسس التأليف بينها",
+        ],
+        "إنجاز مجسمات على علاقة بالتشخيص": [
+            "الاتساق بين المضمون التعبيري والخصائص النوعية للمكونات التشكيلية",
+            "تقدير القيمة التعبيرية للانزياح",
+        ],
+    }},
+    "الثامنة أساسي": {"*": {
+        "إنجاز أعمال تشكيلية ثنائية الأبعاد على علاقة بتنظيم الفضاء": [
+            "النظام واللانظام",
+            "التوازن وعدم التوازن",
+            "الحركة والسكون",
+            "السلم والنسب",
+        ],
+        "إنجاز مجسمات على علاقة بالبناء في الفضاء": [
+            "الاتساق بين المضمون التعبيري والخصائص النوعية للمكونات التشكيلية",
+            "تقدير القيمة التعبيرية للانزياح",
+            "إبراز الاختيارات التشكيلية في الفضاء وفق منطق واضح",
+        ],
+    }},
+    "التاسعة أساسي": {"*": {
+        "إنجاز أعمال تشكيلية ثنائية الأبعاد تقوم على علاقة بين الفعل والأداة والمادة": [
+            "الأداة والأثر",
+            "الفعل والمادة",
+            "الفعل والمقاس الكبير",
+            "الفعل والمقاس الصغير",
+            "الفعل المرتجل",
+        ],
+        "إنجاز مجسمات تقوم على علاقة بين الفعل والأثر والأداة والمادة": [
+            "الاتساق بين المضمون التعبيري والخصائص النوعية للمكونات التشكيلية",
+            "تقدير القيمة التعبيرية للانزياح",
+            "إنزال اختيارات تشكيلية في الفضاء وفق منطق واضح",
+        ],
+    }},
+}
+
+PROGRAMMES["التربية الموسيقية"] = {
+    "السابعة أساسي": {"*": {
+        "الاستماع والتذوق": [
+            "عائلة الآلات الوترية: المنقورة وذات القوس",
+            "الآلات الهوائية: الخشبية والنحاسية",
+            "الآلات الإيقاعية",
+            "أسلوب الأداء: المنفرد والجماعي",
+            "الموسيقى العربية والموسيقى المتوسطية",
+        ],
+        "القراءة والإملاء": [
+            "التنقلات الصوتية: ثنائية وثلاثية وخماسية",
+            "الخلايا الإيقاعية وعلامات السكوت",
+            "المقامات: الكبير، الراست، المزموم، المحير سيكاه",
+        ],
+        "الإنشاد": [
+            "أمثلة غنائية من التراث والإنتاج الحديث",
+            "المقامات: الكبير، الراست، المزموم، المحير سيكاه، النهاوند",
+            "الموازين: دخول البراول، الدويك، الختام، البرول",
+        ],
+    }},
+    "الثامنة أساسي": {"*": {
+        "الاستماع والتذوق": [
+            "آلات التخت العربي",
+            "الارتجال: تقاسيم، استخبار، موال، عروبي",
+            "المعهد الرشيدي",
+            "خميس التراث",
+            "شخصية موسيقية عربية معاصرة",
+            "شخصية موسيقية تونسية معاصرة",
+            "الموسيقى الإفريقية والموسيقى الآسيوية",
+        ],
+        "القراءة والإملاء": [
+            "التنقلات الصوتية: ثنائية وثلاثية وخماسية",
+            "الخلايا الإيقاعية: تركيز الخلايا السابقة",
+            "المقامات: الكبير، الراست، المزموم، المحير سيكاه، الحجاز، الكردي، الحسين، السيكاه",
+        ],
+        "الإنشاد": [
+            "أمثلة غنائية من التراث والإنتاج الحديث",
+            "المقامات المقررة بالسنة السابعة، مع الحجاز والكردي والحسين والسيكاه",
+            "الموازين المقررة بالسنة السابعة، مع الدارج والفالس ووزن عربي آخر متداول",
+        ],
+    }},
+    "التاسعة أساسي": {"*": {
+        "الاستماع والتذوق": [
+            "الموشح",
+            "القصيد",
+            "الأغنية العربية المعاصرة",
+            "المتوالية، الكونشرتو، السيمفونية",
+            "آلات الأركستر السيمفوني",
+            "العصر الكلاسيكي: باخ، هايدن، موزار، فيفالدي",
+            "العصر الرومنطيقي: بيتهوفن، شوبان، مندلسون، شومان، شوبرت، برليوز",
+            "آلات أركستر الجاز",
+        ],
+        "القراءة والإملاء": [
+            "التنقلات الصوتية: ثنائية وثلاثية وخماسية",
+            "الخلايا الإيقاعية: تركيز الخلايا السابقة",
+            "المقامات: الراست، البياتي، النهاوند، مع مثال غنائي غربي",
+            "الموازين المقررة، مع وزن تونسي ووزن السماعي ووزن غربي آخر متداول",
+        ],
+        "الإنشاد": [
+            "أمثلة غنائية من التراث والإنتاج الحديث",
+            "المقامات المدروسة بالسنتين السابعة والثامنة، مع مثالين غربيين",
+            "الراست الذيل، البياتي، النهاوند، ومثال غنائي غربي",
+        ],
+    }},
+}
 
 def lesson_program(subject, grade, section=None):
     subject = normalize_subject(subject)
+    if not subject_taught(subject, grade, section):
+        return {}
     by_grade = PROGRAMMES.get(subject, {}).get(grade, {})
     if not by_grade:
         return {}
