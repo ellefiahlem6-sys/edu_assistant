@@ -4187,9 +4187,9 @@ def preview_lesson(lang, attach):
     import hashlib
     st.markdown(
         """<div class="paper-card">
-        <div class="paper-kicker">شاشة القسم</div>
-        <h3>الجذاذة لك. الشرائح للتلاميذ.</h3>
-        <p>عدّلها قبل العرض. القرار يبقى لك.</p>
+        <div class="paper-kicker">عرض الدرس</div>
+        <h3>الجذاذة ورقتك. العرض ما يراه التلميذ.</h3>
+        <p>عدّله قبل العرض. القرار يبقى لك.</p>
         </div>""",
         unsafe_allow_html=True,
     )
@@ -5259,7 +5259,7 @@ if "user" not in st.session_state:
         </div>
         <div class="land-cards">
         <div class="land-card"><strong>الجذاذة</strong><p>المستوى والدرس من البرنامج. المسودة تخرج جاهزة، واسمك على الورقة.</p></div>
-        <div class="land-card"><strong>شاشة القسم</strong><p>من الجذاذة تخرج شرائح قصيرة. تعدّلها، ثم تعرضها للتلاميذ.</p></div>
+        <div class="land-card"><strong>عرض الدرس</strong><p>من الجذاذة يخرج عرض قصير للتلاميذ. تعدّله قبل أن تراه القسم.</p></div>
         <div class="land-card"><strong>الفرض وسلّمه</strong><p>الأجزاء والنقاط التي تحددها، ومعها عناصر الإجابة نقطة بنقطة.</p></div>
         <div class="land-card"><strong>تصحيح الأوراق</strong><p>تصوّر الورقة بكاميرا الهاتف، وتراجع العلامة قبل اعتمادها.</p></div>
         </div>""",
@@ -5756,14 +5756,7 @@ with tab_lesson:
     elif st.session_state.get("_lesson_advanced") == "end" and not _has_draft:
         st.caption("هذا آخر درس في قائمة هذا المستوى. اختر درساً آخر، أو اكتبه بنفسك.")
     if not _has_draft:
-        st.markdown(
-            """<div class="paper-card">
-            <div class="paper-kicker">شاشة القسم</div>
-            <h3>بعد مراجعة الجذاذة تظهر شاشة القسم.</h3>
-            <p>الشرائح للتلاميذ، والجذاذة تبقى ورقتك.</p>
-            </div>""",
-            unsafe_allow_html=True,
-        )
+        st.caption("بعد مراجعة الجذاذة يظهر عرض الدرس.")
 
     def _lesson_form(rebuild=False):
         with st.container(border=True):
