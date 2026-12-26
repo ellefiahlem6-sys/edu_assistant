@@ -268,9 +268,18 @@ def fmt(p, lang, align="start", bold=False, size=12):
         style_run(run, lang, size, bold)
 
 
+_DIGIT_MAP = str.maketrans("٠١٢٣٤٥٦٧٨٩۰۱۲۳۴۵۶۷۸۹", "01234567890123456789")
+
+
+def western_digits(value):
+    if value is None:
+        return ""
+    return str(value).translate(_DIGIT_MAP)
+
+
 def add_par(doc, text, lang, align="start", bold=False, size=12, after=None):
     p = doc.add_paragraph()
-    p.add_run(text)
+    p.add_run(western_digits(text))
     fmt(p, lang, align, bold, size)
     if after is not None:
         p.paragraph_format.space_after = Pt(after)
@@ -374,7 +383,7 @@ def shade(cell, fill="E7E6E6"):
 
 def cell_text(cell, text, lang, size=11, bold=False, align="center", valign=True):
     p = cell.paragraphs[0]
-    p.add_run(text)
+    p.add_run(western_digits(text))
     fmt(p, lang, align, bold, size)
     p.paragraph_format.space_before = Pt(2)
     p.paragraph_format.space_after = Pt(2)
@@ -1512,9 +1521,27 @@ def friendly_error(e):
     low = msg.lower()
     if "rate" in low or "429" in low or "quota" in low:
         return "الخدمة مشغولة حالياً. انتظر دقيقة ثم أعد المحاولة."
-    if "timeout" in low or "connection" in low:
-        return "تعذّر الاتصال بالخدمة. تحقق من الإنترنت وأعد المحاولة."
-    return "حدث خطأ غير متوقع. أعد المحاولة، وإن تكرر فراسل الدعم."
+    if "timeout" in low or "connection" in low or "network" in low:
+        return "انقطع الاتصال لحظة. مكتبك محفوظ. أعد المحاولة بعد قليل."
+    return "تعذّر إكمال هذه الخطوة الآن. مكتبك محفوظ. أعد المحاولة بعد قليل."
+
+
+def desk_control_flow(exc):
+    name = type(exc).__name__
+    return name in {"RerunException", "StopException", "RerunData", "KeyboardInterrupt", "SystemExit"} or name.endswith("RerunException")
+
+
+def show_desk_pause():
+    st.markdown(
+        """<div class="paper-card">
+        <div class="paper-kicker">مكتبك محفوظ</div>
+        <h3>تعذّر إكمال هذه الخطوة الآن.</h3>
+        <p>أعد المحاولة بعد قليل. إن انقطع الإنترنت، أعد فتح الصفحة. ما حفظته يبقى كما هو.</p>
+        </div>""",
+        unsafe_allow_html=True,
+    )
+    if st.button("أعد المحاولة", type="primary", use_container_width=True, key="desk_retry"):
+        st.rerun()
 
 
 if not st.session_state.get("_db_ready"):
@@ -3992,6 +4019,7 @@ def lesson_system():
 5. تحقق داخلياً من دقة المعلومات قبل الإجابة، ولا تكتب هذه المراجعة.
 6. في reply جملة أو جملتان فقط: ما فعلته أو ما تحتاجه. لا تكرر المسودة في reply.
 7. التنسيق داخل content: استعمل **العريض** والقوائم (- عنصر) والعناوين (# عنوان)، وجداول Markdown (| عمود | عمود |) عند الحاجة لتلخيص خاصيات أو مقارنات. كل ذلك يظهر منسقاً في Word.
+8. اكتب كل الأرقام بالشكل 0 1 2 3 4 5 6 7 8 9، حتى إذا كانت لغة الجذاذة العربية. لا تستعمل ٠١٢٣٤٥٦٧٨٩.
 
 المسودة الحالية:
 {json.dumps(draft, ensure_ascii=False) if draft else 'لا توجد بعد.'}"""
@@ -4024,6 +4052,7 @@ def exam_system(exam_title, total):
 9. الجداول: عندما يحتاج السؤال إلى جدول (معطيات، جدول قيم، جدول إحصائي...) فاكتبه داخل text بصيغة جدول Markdown (| عمود | عمود |) وسطر الفاصل (|---|---|)، فيظهر في ورقة Word جدولاً حقيقياً. والنقاط والترقيم لا تدخل في text.
 10. المبيانات: عندما يحتاج السؤال إلى سند بياني فاستعمل الحقل chart (kind: bar/line/pie، title، x_label، y_label، labels، values) بأرقام قدّمها الأستاذ أو أرقام معروفة وصحيحة. لا تخترع إحصاءات وأرقاماً واقعية. وإن لم يحتج السؤال إلى مبيان فاجعل chart = null.
 11. الرموز الرياضية والعلمية: اكتبها نصاً واضحاً يظهر في Word (x²، √، π، ≤، →...).
+12. اكتب كل الأرقام بالشكل 0 1 2 3 4 5 6 7 8 9، حتى إذا كانت لغة الفرض العربية. لا تستعمل ٠١٢٣٤٥٦٧٨٩. النقاط والمجموع والتاريخ والمدة كذلك.
 
 المسودة الحالية:
 {json.dumps(draft, ensure_ascii=False) if draft else 'لا توجد بعد.'}"""
@@ -4060,6 +4089,8 @@ def load_chat(chat_id, kind):
     st.session_state.pop("exam_b", None)
     if kind == "lesson":
         _apply_draft_programme(st.session_state.get("draft_lesson"))
+    if kind == "exam":
+        st.session_state.exam_note = str((st.session_state.get("draft_exam") or {}).get("teacher_note") or "")
 
 
 def remove_chat(chat_id, kind):
@@ -4255,7 +4286,7 @@ def build_slides_html(deck, lang, meta, accent=None):
     rtl = lang == "العربية"
     apply_design()
     col = "#" + ACCENT_COLORS[ACCENT["name"]][0] if ACCENT["name"] in ACCENT_COLORS else "#1A2744"
-    e = lambda x: _h.escape(str(x or ""))
+    e = lambda x: _h.escape(western_digits(x))
     sub = " — ".join(x for x in (meta.get("subject"), meta.get("grade")) if x)
     who = " | ".join(x for x in (meta.get("teacher"), meta.get("school")) if x)
     parts = [f"<section class='s t'><h1>{e(deck['title'])}</h1><p>{e(sub)}</p><p class='m'>{e(who)}</p></section>"]
@@ -4306,7 +4337,7 @@ show(0);
 </script></body></html>"""
 
 
-def preview_lesson(lang, attach):
+def preview_lesson(lang, attach, part="all"):
     d = st.session_state.get("draft_lesson")
     if not d:
         st.markdown(
@@ -4317,29 +4348,31 @@ def preview_lesson(lang, attach):
             unsafe_allow_html=True,
         )
         return
-    st.caption("المسودة جاهزة. عدّلها على الورقة، ثم حمّلها.")
     ver = st.session_state.get("ver_lesson", 0)
-    with st.expander("عدّل المسودة قبل التحميل", expanded=False):
-        new_title = st.text_input("عنوان الدرس", value=d.get("title", ""), key=f"ed_lesson_title_{ver}")
-        new_field = st.text_input("المحور", value=d.get("field", ""), key=f"ed_lesson_field_{ver}")
-        new_blocks = []
-        for i, b in enumerate(d.get("lesson_blocks", [])):
-            h = st.text_input(f"عنوان الجزء {i + 1}", value=b.get("heading", ""), key=f"ed_lesson_h_{ver}_{i}")
-            c = st.text_area(f"محتوى الجزء {i + 1}", value=b.get("content", ""), key=f"ed_lesson_c_{ver}_{i}", height=120)
-            new_blocks.append({"heading": h, "content": c})
-        if st.button("احفظ التعديل", key=f"ed_lesson_save_{ver}", type="primary"):
-            d["title"] = new_title.strip() or d.get("title", "")
-            d["field"] = new_field.strip()
-            d["lesson_blocks"] = new_blocks
-            st.session_state.draft_lesson = d
-            save_draft(st.session_state["chat_id_lesson"], "lesson", d)
-            st.session_state.ver_lesson = ver + 1
-            st.rerun()
-    st.markdown(f"### {d['title']}")
-    st.caption(f"{LABELS[lang]['field']}: {d['field']}")
-    for b in d["lesson_blocks"]:
-        with st.expander(b["heading"], expanded=True):
-            st.markdown(b["content"])
+    if part in ("all", "draft"):
+        st.markdown(f"### {western_digits(d['title'])}")
+        st.caption(f"{LABELS[lang]['field']}: {western_digits(d['field'])}")
+        for b in d["lesson_blocks"]:
+            with st.expander(western_digits(b["heading"]), expanded=True):
+                st.markdown(western_digits(b["content"]))
+        with st.expander("عدّل المسودة قبل التحميل", expanded=False):
+            new_title = st.text_input("عنوان الدرس", value=d.get("title", ""), key=f"ed_lesson_title_{ver}")
+            new_field = st.text_input("المحور", value=d.get("field", ""), key=f"ed_lesson_field_{ver}")
+            new_blocks = []
+            for i, b in enumerate(d.get("lesson_blocks", [])):
+                h = st.text_input(f"عنوان الجزء {i + 1}", value=b.get("heading", ""), key=f"ed_lesson_h_{ver}_{i}")
+                c = st.text_area(f"محتوى الجزء {i + 1}", value=b.get("content", ""), key=f"ed_lesson_c_{ver}_{i}", height=120)
+                new_blocks.append({"heading": h, "content": c})
+            if st.button("احفظ التعديل", key=f"ed_lesson_save_{ver}", type="primary"):
+                d["title"] = western_digits(new_title.strip() or d.get("title", ""))
+                d["field"] = western_digits(new_field.strip())
+                d["lesson_blocks"] = [{"heading": western_digits(x["heading"]), "content": western_digits(x["content"])} for x in new_blocks]
+                st.session_state.draft_lesson = d
+                save_draft(st.session_state["chat_id_lesson"], "lesson", d)
+                st.session_state.ver_lesson = ver + 1
+                st.rerun()
+        if part == "draft":
+            return
     _paper_dir = "rtl" if lang == "العربية" else "ltr"
     st.html(
         f"""<script>
@@ -4473,14 +4506,14 @@ def preview_exam(lang, meta, target, attach):
         st.markdown('<div class="paper-card"><div class="paper-kicker">ورقة التلميذ · بلا أجوبة</div><p>راجع الأسئلة والنقاط. الأجوبة ليست هنا.</p></div>', unsafe_allow_html=True)
         st.caption(f"{meta.get('school', '')} · {meta.get('teacher', '')} · {meta.get('subject', '')} · {meta.get('grade', '')}")
         if d.get("title"):
-            st.markdown(f"### {d['title']}")
+            st.markdown(f"### {western_digits(d['title'])}")
         n = 0
         for part in d["parts"]:
             ptot = round(sum(q["points"] for q in part["questions"]), 2)
-            st.markdown(f"#### {part['title']} — {ptot:g} {L['pts']}")
+            st.markdown(f"#### {western_digits(part['title'])} — {ptot:g} {L['pts']}")
             for q in part["questions"]:
                 n += 1
-                st.markdown(f"**{n}.** {q['text']}  \n`{q['points']:g} {L['pts']}` · {q['level']}")
+                st.markdown(f"**{n}.** {western_digits(q['text'])}  \n`{q['points']:g} {L['pts']}` · {q['level']}")
                 png = chart_png(q.get("chart"), lang)
                 if png:
                     st.image(png, width=380)
@@ -4523,12 +4556,12 @@ def preview_exam(lang, meta, target, attach):
         n = 0
         for part in d["parts"]:
             ptot = round(sum(q["points"] for q in part["questions"]), 2)
-            st.markdown(f"#### {part['title']} — {ptot:g} {L['pts']}")
+            st.markdown(f"#### {western_digits(part['title'])} — {ptot:g} {L['pts']}")
             for q in part["questions"]:
                 n += 1
-                st.markdown(f"**{n}.** {q['text']}")
+                st.markdown(f"**{n}.** {western_digits(q['text'])}")
                 st.caption(f"{q['points']:g} {L['pts']} · {q['level']}")
-                st.info(q.get("answer") or "لم يُكتب سلّم هذا السؤال بعد. اطلب في المحادثة: اكتب سلّم الإصلاح عنصراً بعنصر.")
+                st.info(western_digits(q.get("answer") or "لم يُكتب سلّم هذا السؤال بعد. اطلب في المحادثة: اكتب سلّم الإصلاح عنصراً بعنصر."))
     with t_spec:
         qs = all_questions(d)
         df = pd.DataFrame([{"السؤال": i, "الجزء": pt, "الهدف": q["objective"], "المستوى": q["level"], "النقاط": q["points"]}
@@ -4540,7 +4573,7 @@ def preview_exam(lang, meta, target, attach):
     base = f"{safe_name(prof('subject'))}_{safe_name(grade_label())}"
     set_accent(accent_for("exam"))
     if identity_before_download("exam"):
-        meta = doc_meta()
+        meta = {**meta, **doc_meta()}
         st.caption("اختر الصيغة: Word للتعديل الحر، وPDF للطباعة كما راجعت الورقة.")
         download_pair(create_exam_doc(d, lang, meta, imgs).getvalue(), f"Examen_{base}", "exam_student",
                       "⬇️ ورقة التلميذ Word", "📕 ورقة التلميذ PDF", primary=True)
@@ -4567,7 +4600,7 @@ def preview_exam(lang, meta, target, attach):
                         st.error(friendly_error(e))
         b = st.session_state.get("exam_b")
         if b and identity_ready():
-            meta = doc_meta()
+            meta = {**meta, **doc_meta()}
             download_pair(create_exam_doc(b, lang, meta, imgs, " (B)").getvalue(), f"Examen_B_{base}", "exam_student_b",
                           "⬇️ ورقة التلميذ B Word", "📕 ورقة التلميذ B PDF")
             download_pair(create_answer_key_doc(b, lang, meta).getvalue(), f"Corrige_B_{base}", "exam_key_b",
@@ -4942,1907 +4975,2175 @@ PRIVACY_TEXT = """
 CONTACT_EMAIL = _setting("CONTACT_EMAIL", "")
 ADMIN_EMAIL = _setting("ADMIN_EMAIL", "").strip().lower()
 
-st.set_page_config(page_title="مكتبي البيداغوجي", page_icon="🎓", layout="wide", initial_sidebar_state="collapsed")
+try:
+    st.set_page_config(page_title="مكتبي البيداغوجي", page_icon="🎓", layout="wide", initial_sidebar_state="collapsed")
 
-st.html(
-    """<div data-desk-token="__TOK__" hidden></div>
-    <script>
-    (function () {
-      if (window.__deskMemory) return;
-      window.__deskMemory = true;
-      var YEAR = 34560000;
-      function readDesk() {
-        try {
-          var ls = localStorage.getItem("desk_session");
-          if (ls) return ls;
-        } catch (e) {}
-        var m = document.cookie.match(/(?:^|; )desk_session=([^;]+)/);
-        return m ? decodeURIComponent(m[1]) : "";
-      }
-      function writeDesk(tok) {
-        if (!tok || !/^[a-f0-9]{32,64}$/.test(tok)) return;
-        try { localStorage.setItem("desk_session", tok); } catch (e) {}
-        var secure = location.protocol === "https:" ? "; Secure" : "";
-        document.cookie = "desk_session=" + encodeURIComponent(tok) + "; Max-Age=" + YEAR + "; Path=/; SameSite=Lax" + secure;
-      }
-      function clearDesk() {
-        try { localStorage.removeItem("desk_session"); } catch (e) {}
-        document.cookie = "desk_session=; Max-Age=0; Path=/; SameSite=Lax";
-      }
-      function freshToken() {
-        var node = document.querySelector("[data-desk-token]");
-        return node ? (node.getAttribute("data-desk-token") || "") : "";
-      }
-      function syncDesk() {
-        try {
-          var url = new URL(window.location.href);
-          if (url.searchParams.get("out") === "1") {
-            clearDesk();
-            url.searchParams.delete("out");
-            window.history.replaceState({}, "", url.toString());
-            return;
+    st.html(
+        """<div data-desk-token="__TOK__" hidden></div>
+        <script>
+        (function () {
+          if (window.__deskMemory) return;
+          window.__deskMemory = true;
+          var YEAR = 34560000;
+          function readDesk() {
+            try {
+              var ls = localStorage.getItem("desk_session");
+              if (ls) return ls;
+            } catch (e) {}
+            var m = document.cookie.match(/(?:^|; )desk_session=([^;]+)/);
+            return m ? decodeURIComponent(m[1]) : "";
           }
-          var tok = url.searchParams.get("s") || freshToken();
-          if (tok) writeDesk(tok);
-          if (!url.searchParams.get("s")) {
-            var saved = readDesk();
-            if (saved) {
-              url.searchParams.set("s", saved);
-              window.location.replace(url.toString());
-            }
+          function writeDesk(tok) {
+            if (!tok || !/^[a-f0-9]{32,64}$/.test(tok)) return;
+            try { localStorage.setItem("desk_session", tok); } catch (e) {}
+            var secure = location.protocol === "https:" ? "; Secure" : "";
+            document.cookie = "desk_session=" + encodeURIComponent(tok) + "; Max-Age=" + YEAR + "; Path=/; SameSite=Lax" + secure;
           }
-        } catch (e) {}
-      }
-      syncDesk();
-      setInterval(syncDesk, 500);
-      document.addEventListener("click", function (ev) {
-        const tab = ev.target && ev.target.closest && ev.target.closest('[role="tab"]');
-        if (!tab) return;
-        const label = (tab.innerText || "").replace(/\\s+/g, " ").trim();
-        if (label) localStorage.setItem("desk_tab", label);
-      }, true);
-      let tries = 0;
-      const restoreTab = setInterval(function () {
-        tries += 1;
-        const want = localStorage.getItem("desk_tab") || "";
-        const tabs = Array.from(document.querySelectorAll('[role="tab"]'));
-        const tab = tabs.find(function (t) { return (t.innerText || "").replace(/\\s+/g, " ").trim() === want; });
-        if (tab && tab.getAttribute("aria-selected") !== "true") tab.click();
-        if ((tab && tab.getAttribute("aria-selected") === "true") || tries > 25) clearInterval(restoreTab);
-      }, 200);
-    })();
-    </script>""".replace("__TOK__", (st.session_state.get("_tok") or "")),
-    unsafe_allow_javascript=True,
-)
-
-st.markdown("""<style>
-:root { --ink:#1a2744; --paper:#f4efe6; --red:#8E1B2C; --red-d:#6d1220; --gold:#c4a35a; }
-.stApp { background: var(--paper); color: #1c1917; }
-[data-testid="stMain"], [data-testid="stMainBlockContainer"],
-section[data-testid="stSidebar"] { direction: rtl; }
-[data-testid="stHeader"], [data-testid="stToolbar"] { direction: ltr; }
-[data-testid="stTextInput"] input, [data-testid="stTextArea"] textarea { text-align: right; }
-[data-testid="InputInstructions"],
-[data-testid="stTextInput"] [data-testid="InputInstructions"],
-[data-testid="stTextArea"] [data-testid="InputInstructions"],
-[data-testid="stNumberInput"] [data-testid="InputInstructions"] {
-  display: none !important; visibility: hidden !important; height: 0 !important; overflow: hidden !important; }
-[data-testid="stMain"], [data-testid="stMainBlockContainer"], [data-testid="stAppViewContainer"] {
-  overflow-x: hidden !important; max-width: 100% !important; }
-[data-testid="stMarkdownContainer"], [data-testid="stMarkdownContainer"] p,
-[data-testid="stMarkdownContainer"] li, [data-testid="stMarkdownContainer"] h1,
-[data-testid="stMarkdownContainer"] h2, [data-testid="stMarkdownContainer"] h3,
-[data-testid="stMarkdownContainer"] h4, [data-testid="stExpander"] {
-  max-width: 100% !important; overflow-wrap: anywhere; word-break: break-word; }
-[data-testid="stMarkdownContainer"] p, [data-testid="stMarkdownContainer"] li,
-[data-testid="stMarkdownContainer"] h1, [data-testid="stMarkdownContainer"] h2,
-[data-testid="stMarkdownContainer"] h3, [data-testid="stMarkdownContainer"] h4,
-[data-testid="stExpander"] summary, [data-testid="stExpander"] [data-testid="stMarkdownContainer"] {
-  unicode-bidi: plaintext; text-align: start; }
-[data-testid="stMarkdownContainer"] table {
-  display: block; max-width: 100%; overflow-x: auto; }
-[data-testid="stMarkdownContainer"] pre, [data-testid="stMarkdownContainer"] code {
-  white-space: pre-wrap !important; overflow-wrap: anywhere; max-width: 100%; }
-iframe { max-width: 100% !important; }
-.land-cards {
-  display: grid; grid-template-columns: repeat(2, minmax(0, 1fr)); gap: 12px; margin: 0 0 18px; }
-.land-card {
-  background: #fff; border: 1px solid #eadfce; border-radius: 16px; padding: 16px 16px 14px; }
-.land-card strong { display: block; color: #1a2744 !important; font-size: 18px; margin-bottom: 6px; }
-.land-card p { margin: 0; color: #5c5346 !important; font-size: 15px; line-height: 1.7; }
-.land-mail {
-  background: #fff; border: 1px solid #eadfce; border-radius: 16px; padding: 14px 16px 6px; margin: 8px 0 12px; }
-.hero-card { border-bottom: 3px solid #c4a35a; }
-.desk-hero {
-  background: #1a2744; color: #f6f1e8; border-radius: 20px; padding: 22px 24px 18px;
-  margin: 4px 0 16px; border-bottom: 3px solid #c4a35a; }
-.desk-hero .kicker { color: #c4a35a !important; font-weight: 700; font-size: 13px; }
-.desk-hero h2 { color: #ffffff !important; margin: 6px 0 6px; font-size: 28px; }
-.desk-hero p { color: #f6f1e8 !important; margin: 0; font-size: 16px; line-height: 1.7; }
-.empty-desk {
-  background: #fff; border: 1px dashed #d8cbb8; border-radius: 16px; padding: 28px 22px; text-align: center; }
-.empty-desk strong { display: block; color: #1a2744; font-size: 18px; margin-bottom: 6px; }
-.empty-desk p { color: #5c5346 !important; margin: 0; }
-.paper-card {
-  background: #fff; border: 1px solid #eadfce; border-radius: 16px; padding: 16px 16px 8px; margin: 8px 0 12px; }
-.paper-card.teacher {
-  background: #fffaf3; border-right: 4px solid #8E1B2C; }
-.paper-card .paper-kicker { color: #8E1B2C !important; font-weight: 700; font-size: 13px; }
-.paper-card h3 { color: #1a2744 !important; margin: 4px 0 8px; }
-.paper-card p { color: #5c5346 !important; margin: 0 0 8px; }
-.ready-strip {
-  background: #fff; border: 1px solid #eadfce; border-right: 4px solid #8E1B2C;
-  border-radius: 14px; padding: 12px 16px; margin: 8px 0 14px; }
-.ready-strip strong { color: #1a2744; }
-.ready-strip span { color: #5c5346; }
-[data-testid="stHeader"] { background: transparent; }
-h1, h2, h3 { color: var(--ink) !important; }
-.hero-card, .hero-card h1, .hero-card h2, .hero-card p, .hero-card span, .hero-card div,
-.hero-card [data-testid="stMarkdownContainer"] p, .hero-card [data-testid="stMarkdownContainer"] span,
-.hero-card h1 span { color: #f6f1e8 !important; }
-[data-testid="stCaption"] { color: #5c5346 !important; font-size: 16px !important; line-height: 1.7 !important; }
-.desk-note {
-  background: #fff; border: 1px solid #eadfce; border-radius: 14px;
-  padding: 12px 14px; margin: 0 0 10px; color: #1a2744 !important;
-  font-size: 16px; line-height: 1.7; }
-.desk-note strong { color: #1a2744 !important; }
-[data-testid="stExpandSidebarButton"], [data-testid="collapsedControl"] {
-  width: auto !important; background: var(--ink); color: #fff !important; border-radius: 999px; padding: 6px 14px; }
-button[kind="primary"], [data-testid="stBaseButton-primary"] {
-  background: var(--red) !important; border: none !important; color: #fff !important;
-  border-radius: 12px !important; font-weight: 700 !important;
-  box-shadow: 0 8px 18px rgba(142, 27, 44, .22); }
-button[kind="primary"]:hover, [data-testid="stBaseButton-primary"]:hover {
-  background: var(--red-d) !important; }
-.stButton > button {
-  border-radius: 12px !important; border-color: #e4d9c8 !important; font-weight: 600; }
-[data-testid="stFileUploaderDropzone"] {
-  background: #fff !important; border: 2px dashed var(--red) !important; border-radius: 16px !important; }
-[data-testid="stFileUploaderDropzone"] button {
-  background: var(--ink) !important; color: #fff !important; border: none !important; border-radius: 10px !important; }
-[data-testid="stCameraInput"] {
-  background: #fff; border: 2px solid var(--red); border-radius: 16px; padding: 8px; }
-[data-testid="stCameraInput"] video, [data-testid="stCameraInput"] img {
-  width: 100% !important; max-height: 72vh !important; object-fit: contain !important; border-radius: 12px; }
-.cam-desk {
-  background: #fff; border: 1px solid #eadfce; border-radius: 20px; padding: 16px; margin: 8px 0 14px; }
-.cam-desk h3 { margin: 0 0 6px; color: #1a2744 !important; font-size: 22px; }
-.cam-desk p { margin: 0; color: #5c5346 !important; line-height: 1.7; }
-.grade-scope {
-  background: #fff; border: 1px solid #eadfce; border-radius: 14px;
-  padding: 10px 14px; margin: 4px 0 10px; color: #1a2744 !important; font-weight: 700; }
-.grade-steps { display: flex; gap: 8px; margin: 4px 0 16px; }
-.grade-step {
-  flex: 1; background: #fff; border: 1px solid #eadfce; border-radius: 14px;
-  padding: 10px 8px; text-align: center; color: #5c5346 !important; font-weight: 700; line-height: 1.45; }
-.grade-step b { display: block; font-size: 13px; color: inherit !important; }
-.grade-step span { display: block; font-size: 15px; color: inherit !important; }
-.grade-step.now { border-color: #8E1B2C; color: #8E1B2C !important; background: #fff7f6; }
-.grade-step.done { border-color: #1a2744; color: #1a2744 !important; background: #f7f4ee; }
-.grade-step-nav-mark { display: none; }
-.grade-first {
-  background: #fffaf3; border: 1px solid #eadfce; border-radius: 16px;
-  padding: 14px 16px; margin: 8px 0 12px; line-height: 1.85; color: #1c1917 !important; }
-.grade-first p { margin: 0 0 8px; color: #1c1917 !important; }
-.grade-first p:last-child { margin: 0; }
-.grade-review {
-  background: #fff; border: 1px solid #eadfce; border-radius: 16px;
-  padding: 12px 14px; margin: 8px 0 12px; }
-.grade-review h3 { margin: 0 0 6px; color: #1a2744 !important; }
-.grade-review p { margin: 0; color: #5c5346 !important; line-height: 1.7; }
-.grade-total {
-  font-size: 28px; font-weight: 800; color: #1a2744 !important; margin: 4px 0 8px; }
-.grade-unsure {
-  background: #fff7f6; border: 1px solid #8E1B2C; border-radius: 12px;
-  padding: 8px 10px; margin: 0 0 8px; color: #8E1B2C !important; font-weight: 700; }
-.paper-cam {
-  background: #111827; color: #fff; border-radius: 20px; padding: 12px; margin: 10px 0 8px;
-  box-shadow: 0 16px 40px rgba(17, 24, 39, .28); }
-.paper-cam-stage {
-  position: relative; width: 100%; min-height: min(68vh, 620px); background: #000;
-  border-radius: 16px; overflow: hidden; }
-.paper-cam-stage video, .paper-cam-stage img {
-  position: relative; z-index: 1; width: 100%; height: min(68vh, 620px);
-  object-fit: contain; background: #111; display: block; }
-.paper-cam-stage video {
-  transform: translateZ(0); -webkit-transform: translateZ(0);
-  background: #000; }
-.paper-cam-stage video[hidden], .paper-cam-stage img[hidden] { display: none !important; }
-.paper-cam-native {
-  display: flex; align-items: center; justify-content: center; position: relative;
-  width: 100%; min-height: 56px; margin-top: 8px; border-radius: 14px;
-  background: #fff; color: #1a2744 !important; font-weight: 800; font-size: 18px; }
-.paper-cam-native[hidden], .paper-cam-retry[hidden] { display: none !important; }
-.paper-cam-native input { position: absolute; inset: 0; width: 100%; height: 100%; opacity: 0; }
-.paper-cam-retry {
-  width: 100%; min-height: 48px; margin-top: 8px; border: 0; border-radius: 12px;
-  background: #334155; color: #fff !important; font-weight: 800; }
-.paper-cam-frame {
-  pointer-events: none; z-index: 2; position: absolute; inset: 8% 7%; border: 2px solid rgba(255,255,255,.85);
-  border-radius: 10px; }
-.paper-cam-hint {
-  z-index: 3; position: absolute; left: 0; right: 0; top: 12px; text-align: center; color: #fff;
-  font-weight: 700; text-shadow: 0 1px 8px #000; }
-.paper-cam-bar {
-  display: grid !important; grid-template-columns: repeat(2, minmax(0, 1fr)) !important;
-  gap: 8px; padding: 14px 6px 6px; align-items: center; }
-.paper-cam-bar-live { grid-template-columns: 1fr !important; }
-.paper-cam-bar-live .paper-cam-shot-row { gap: 18px; }
-.paper-cam-bar-live .paper-cam-side { max-width: 160px; }
-.paper-cam-shot-row {
-  grid-column: 1 / -1; display: flex; justify-content: center; align-items: center; padding-top: 4px; }
-.paper-cam-shutter {
-  width: 78px !important; height: 78px !important; min-width: 78px !important; max-width: 78px !important;
-  min-height: 78px !important; max-height: 78px !important; padding: 0 !important;
-  border-radius: 50% !important; aspect-ratio: 1 / 1 !important; box-sizing: border-box !important;
-  border: 5px solid #fff !important; background: #8E1B2C !important; color: #fff !important;
-  box-shadow: 0 0 0 4px rgba(255,255,255,.25); cursor: pointer; flex: 0 0 78px !important;
-  display: inline-flex !important; align-items: center; justify-content: center; }
-.paper-cam-side {
-  min-width: 0; width: 100%; border: 0 !important; border-radius: 12px !important; padding: 12px 6px; font-weight: 700;
-  background: #1f2937 !important; color: #fff !important; cursor: pointer; font-size: 14px; }
-.paper-cam-status { text-align: center; color: #f6f1e8 !important; margin: 8px 0 0; font-size: 14px; }
-.paper-cam-preview-actions { display: flex; gap: 10px; justify-content: center; padding: 12px 4px 4px; }
-.paper-cam-preview-actions button {
-  flex: 1; border: 0 !important; border-radius: 12px !important; padding: 14px 10px; font-weight: 800; cursor: pointer; }
-.paper-cam-keep { background: #8E1B2C !important; color: #fff !important; }
-.paper-cam-retake { background: #fff !important; color: #1a2744 !important; }
-.paper-cam-hint { color: #fff !important; }
-.paper-cam button, .paper-cam button span, .paper-cam button p,
-.paper-cam-side, .paper-cam-side span, .paper-cam-keep, .paper-cam-keep span {
-  color: #ffffff !important; -webkit-text-fill-color: #ffffff !important; }
-.paper-cam-retake, .paper-cam-retake span, .paper-cam-retake p {
-  color: #1a2744 !important; -webkit-text-fill-color: #1a2744 !important; }
-.phone-shot { margin: 8px 0 12px; }
-.phone-shot-main, .phone-shot-front {
-  display: flex; align-items: center; justify-content: center;
-  width: 100%; min-height: 64px; border-radius: 16px; font-weight: 800; font-size: 20px;
-  cursor: pointer; border: 0; }
-.phone-shot-main { position: relative; background: #8E1B2C; color: #fff !important; box-shadow: 0 8px 18px rgba(142, 27, 44, .22); }
-.phone-shot-main input { position: absolute; inset: 0; width: 100%; height: 100%; opacity: 0; cursor: pointer; }
-.phone-shot-front {
-  margin-top: 8px; min-height: 52px; background: #fff; color: #1a2744 !important;
-  border: 1px solid #e4d9c8; font-size: 16px; }
-.phone-shot-status { text-align: center; color: #5c5346 !important; margin: 8px 0 0; font-size: 14px; }
-.gallery-pick {
-  display: grid; grid-template-columns: 1fr 1fr; gap: 10px; margin: 8px 0 12px; }
-.gallery-pick-btn {
-  position: relative; display: flex; flex-direction: column; align-items: center; justify-content: center;
-  min-height: 84px; border: 1px solid #e4d9c8; border-radius: 16px; background: #fff; cursor: pointer; }
-.gallery-pick-btn b { color: #1a2744 !important; font-size: 18px; pointer-events: none; }
-.gallery-pick-btn span { color: #5c5346 !important; font-size: 13px; pointer-events: none; }
-.gallery-pick-btn input { position: absolute; inset: 0; width: 100%; height: 100%; opacity: 0; cursor: pointer; }
-.paper-cam-native {
-  display: flex; align-items: center; justify-content: center; position: relative;
-  width: 100%; min-height: 64px; margin: 0 0 10px; border-radius: 14px;
-  background: #8E1B2C; color: #fff !important; -webkit-text-fill-color: #fff !important;
-  font-weight: 800; font-size: 20px; }
-.paper-cam-native input { position: absolute; inset: 0; width: 100%; height: 100%; opacity: 0; }
-.paper-cam .paper-cam-side { width: 100%; min-height: 52px; }
-.paper-cam-take {
-  grid-column: 1 / -1; width: 100%; min-height: 56px; border: 0; border-radius: 14px;
-  background: #8E1B2C; color: #fff !important; font-weight: 800; font-size: 18px; cursor: pointer; }
-.paper-cam[hidden], .phone-shot[hidden] { display: none !important; }
-.paper-cam .paper-cam-bar .paper-cam-shutter,
-.paper-cam button.paper-cam-shutter {
-  width: 78px !important; max-width: 78px !important; min-width: 78px !important;
-  height: 78px !important; max-height: 78px !important; min-height: 78px !important;
-  flex: 0 0 78px !important; padding: 0 !important; aspect-ratio: 1 / 1 !important;
-  margin: 0 auto !important; }
-.page-strip { display: flex; gap: 8px; overflow-x: auto; padding: 6px 0 2px; }
-.page-chip {
-  background: #fffaf3; border: 1px solid #eadfce; border-radius: 12px; padding: 8px 10px;
-  min-width: 88px; text-align: center; color: #1a2744; font-weight: 700; }
-[data-testid="stTabs"] [role="tablist"] {
-  display: flex !important; flex-wrap: wrap !important; gap: 6px !important;
-  overflow: visible !important; width: 100% !important; }
-[data-testid="stTabs"] button, [data-testid="stTabs"] [role="tab"] {
-  color: var(--ink) !important; opacity: 1 !important; visibility: visible !important;
-  white-space: normal !important; overflow: visible !important; text-overflow: unset !important;
-  min-width: max-content !important; max-width: none !important; height: auto !important;
-  padding: 8px 10px !important; font-size: 15px !important; font-weight: 700 !important; }
-[data-testid="stTabs"] button p, [data-testid="stTabs"] [role="tab"] p,
-[data-testid="stTabs"] button span, [data-testid="stTabs"] [role="tab"] span,
-[data-testid="stTabs"] button div, [data-testid="stTabs"] [role="tab"] div {
-  color: var(--ink) !important; opacity: 1 !important; visibility: visible !important;
-  white-space: normal !important; overflow: visible !important; text-overflow: unset !important; }
-[data-testid="stTabs"] button[aria-selected="true"],
-[data-testid="stTabs"] [role="tab"][aria-selected="true"] {
-  color: var(--red) !important; border-bottom-color: var(--red) !important; font-weight: 800 !important; }
-[data-testid="stTabs"] button[aria-selected="true"] p,
-[data-testid="stTabs"] [role="tab"][aria-selected="true"] p,
-[data-testid="stTabs"] button[aria-selected="true"] span,
-[data-testid="stTabs"] [role="tab"][aria-selected="true"] span {
-  color: var(--red) !important; }
-.stButton > button, .stButton > button p, .stButton > button span {
-  color: var(--ink) !important; opacity: 1 !important; visibility: visible !important;
-  white-space: normal !important; overflow: visible !important; }
-.stButton > button:disabled, .stButton > button:disabled p, .stButton > button:disabled span,
-.stButton > button[disabled], .stButton > button[disabled] p, .stButton > button[disabled] span {
-  opacity: 0.45 !important; }
-button[kind="primary"], [data-testid="stBaseButton-primary"],
-button[kind="primary"] p, [data-testid="stBaseButton-primary"] p,
-button[kind="primary"] span, [data-testid="stBaseButton-primary"] span {
-  color: #fff !important; }
-label, label p, [data-testid="stWidgetLabel"], [data-testid="stWidgetLabel"] p,
-[data-testid="stMarkdownContainer"] p, [data-testid="stMarkdownContainer"] span {
-  color: #1c1917 !important; opacity: 1 !important; }
-@media (max-width: 768px) {
-  [data-testid="stMainBlockContainer"] { padding-bottom: 88px !important; }
-  [data-testid="stHorizontalBlock"] { flex-wrap: wrap !important; }
-  [data-testid="stHorizontalBlock"] > div { min-width: 100% !important; flex: 1 1 100% !important; }
-  [data-testid="stTabs"] button, [data-testid="stTabs"] [role="tab"] {
-    flex: 1 1 46% !important; min-width: 46% !important; }
-  .paper-cam-stage, .paper-cam-stage video, .paper-cam-stage img {
-    min-height: 64vh; height: 64vh; }
-  .paper-cam-side { min-width: 0; width: 100%; font-size: 13px; }
-  .paper-cam .paper-cam-bar .paper-cam-shutter { margin: 0 auto; }
-  .grade-step { padding: 8px 4px; }
-  .grade-step span { font-size: 13px; }
-  .stButton > button { min-height: 52px !important; }
-  .phone-shot-main { min-height: 68px; font-size: 22px; }
-  .land-cards { grid-template-columns: 1fr; }
-  .hero-card h1 { font-size: 28px !important; }
-}
-[data-baseweb="input"] > div, [data-baseweb="textarea"] > div, [data-baseweb="select"] > div {
-  background: #fff !important; border-radius: 10px !important; }
-section[data-testid="stSidebar"] {
-  background: linear-gradient(180deg, #1a2744 0%, #12182b 100%); border-left: 3px solid var(--gold); }
-section[data-testid="stSidebar"] h1, section[data-testid="stSidebar"] h2, section[data-testid="stSidebar"] h3,
-section[data-testid="stSidebar"] label, section[data-testid="stSidebar"] p,
-section[data-testid="stSidebar"] .stCaption, section[data-testid="stSidebar"] span {
-  color: #f6f1e8 !important; }
-section[data-testid="stSidebar"] [data-testid="stMetricValue"],
-section[data-testid="stSidebar"] [data-testid="stMetricLabel"] { color: var(--gold) !important; }
-section[data-testid="stSidebar"] [data-baseweb="select"] span,
-section[data-testid="stSidebar"] [data-baseweb="input"] input,
-section[data-testid="stSidebar"] textarea {
-  color: #1c1917 !important;
-}
-[data-testid="stExpandSidebarButton"] svg, [data-testid="collapsedControl"] svg { fill: #fff !important; color: #fff !important; }
-[data-testid="stExpandSidebarButton"]::after, [data-testid="collapsedControl"]::after {
-  content: " المادة والمستوى"; font-size: 14px; font-weight: 700; margin-inline-start: 6px; }
-div[data-testid="stVerticalBlockBorderWrapper"] {
-  background: #fff; border-radius: 16px !important; border-color: #eadfce !important; }
-section[data-testid="stSidebar"] label,
-section[data-testid="stSidebar"] label p,
-section[data-testid="stSidebar"] [data-testid="stWidgetLabel"],
-section[data-testid="stSidebar"] [data-testid="stWidgetLabel"] p,
-section[data-testid="stSidebar"] [data-testid="stMarkdownContainer"] p,
-section[data-testid="stSidebar"] [data-testid="stMarkdownContainer"] span,
-section[data-testid="stSidebar"] .stButton > button,
-section[data-testid="stSidebar"] .stButton > button p,
-section[data-testid="stSidebar"] .stButton > button span {
-  color: #f6f1e8 !important; }
-section[data-testid="stSidebar"] [data-baseweb="select"] span,
-section[data-testid="stSidebar"] [data-baseweb="input"] input,
-section[data-testid="stSidebar"] textarea {
-  color: #1c1917 !important; }
-[data-testid="stMarkdownContainer"] .hero-card,
-[data-testid="stMarkdownContainer"] .hero-card p,
-[data-testid="stMarkdownContainer"] .hero-card span,
-[data-testid="stMarkdownContainer"] .hero-card div,
-[data-testid="stMarkdownContainer"] .hero-card h1 {
-  color: #f6f1e8 !important; }
-[data-testid="stMarkdownContainer"] .hero-card div:first-child { color: #c4a35a !important; }
-[data-testid="stMarkdownContainer"] .land-card strong,
-[data-testid="stMarkdownContainer"] .land-mail strong { color: #1a2744 !important; }
-[data-testid="stMarkdownContainer"] .land-card p { color: #5c5346 !important; }
-[data-testid="stMarkdownContainer"] .desk-hero,
-[data-testid="stMarkdownContainer"] .desk-hero p,
-[data-testid="stMarkdownContainer"] .desk-hero span,
-[data-testid="stMarkdownContainer"] .desk-hero div,
-[data-testid="stMarkdownContainer"] .desk-hero h2 {
-  color: #f6f1e8 !important; }
-[data-testid="stMarkdownContainer"] .desk-hero .kicker { color: #c4a35a !important; }
-[data-testid="stMarkdownContainer"] .desk-hero h2 { color: #ffffff !important; }
-[data-testid="stMarkdownContainer"] .ready-strip strong { color: #1a2744 !important; }
-[data-testid="stMarkdownContainer"] .ready-strip span { color: #5c5346 !important; }
-[data-testid="stMarkdownContainer"] .empty-desk strong { color: #1a2744 !important; }
-[data-testid="stMarkdownContainer"] .empty-desk p { color: #5c5346 !important; }
-[data-testid="stMarkdownContainer"] .paper-card .paper-kicker { color: #8E1B2C !important; }
-[data-testid="stMarkdownContainer"] .paper-card h3 { color: #1a2744 !important; }
-.stApp, [data-testid="stMarkdownContainer"] p { font-size: 16px; line-height: 1.7; }
-.stButton > button, [data-testid="stBaseButton-secondary"] { min-height: 48px !important; }
-button[kind="primary"], [data-testid="stBaseButton-primary"] { min-height: 56px !important; font-size: 18px !important; }
-[data-testid="stTextInput"] input, [data-testid="stSelectbox"] div[data-baseweb="select"] { min-height: 48px; }
-@media (max-width: 768px) {
-  .stButton > button { width: 100%; }
-}
-html, body, .stApp, [data-testid="stAppViewContainer"], [data-testid="stMain"] {
-  color-scheme: light !important; }
-.stApp, [data-testid="stAppViewContainer"], [data-testid="stHeader"] {
-  background: #f4efe6 !important; color: #1a2744 !important; }
-section[data-testid="stSidebar"],
-section[data-testid="stSidebar"] > div,
-[data-testid="stSidebarContent"] {
-  background: #1a2744 !important; }
-[data-testid="stTextInput"] input,
-[data-testid="stTextArea"] textarea,
-[data-testid="stNumberInput"] input,
-[data-testid="stDateInput"] input,
-[data-baseweb="input"], [data-baseweb="input"] > div,
-[data-baseweb="base-input"],
-[data-baseweb="textarea"], [data-baseweb="textarea"] > div,
-[data-baseweb="select"] > div {
-  background-color: #fff !important;
-  color: #1a2744 !important;
-  -webkit-text-fill-color: #1a2744 !important;
-  caret-color: #1a2744 !important; }
-[data-testid="stTextInput"] input::placeholder,
-[data-testid="stTextArea"] textarea::placeholder,
-[data-baseweb="input"] input::placeholder,
-[data-baseweb="textarea"] textarea::placeholder {
-  color: #5c5346 !important;
-  -webkit-text-fill-color: #5c5346 !important;
-  opacity: 1 !important; }
-[data-baseweb="select"] span, [data-baseweb="select"] div {
-  color: #1a2744 !important; -webkit-text-fill-color: #1a2744 !important; }
-[data-baseweb="popover"], [data-baseweb="menu"], ul[role="listbox"], [role="option"] {
-  background: #fff !important; color: #1a2744 !important; }
-[role="option"] span, [role="option"] div { color: #1a2744 !important; }
-[data-testid="stMain"] .stButton > button:not([kind="primary"]):not([data-testid="stBaseButton-primary"]),
-[data-testid="stMain"] .stButton > button:not([kind="primary"]):not([data-testid="stBaseButton-primary"]) p,
-[data-testid="stMain"] .stButton > button:not([kind="primary"]):not([data-testid="stBaseButton-primary"]) span {
-  background: #fff !important; color: #1a2744 !important; }
-[data-testid="stMain"] label, [data-testid="stMain"] label p,
-[data-testid="stMain"] [data-testid="stWidgetLabel"] p,
-[data-testid="stMain"] [data-testid="stMarkdownContainer"] p {
-  color: #1a2744 !important; }
-section[data-testid="stSidebar"] [data-baseweb="select"] span,
-section[data-testid="stSidebar"] [data-baseweb="select"] div,
-section[data-testid="stSidebar"] input,
-section[data-testid="stSidebar"] textarea {
-  color: #1a2744 !important; -webkit-text-fill-color: #1a2744 !important; }
-section[data-testid="stSidebar"] .stButton > button,
-section[data-testid="stSidebar"] .stButton > button p,
-section[data-testid="stSidebar"] .stButton > button span {
-  background: #fff !important;
-  color: #1a2744 !important;
-  -webkit-text-fill-color: #1a2744 !important; }
-</style>""", unsafe_allow_html=True)
-
-st.html(
-    """<script>
-    (function () {
-      function phoneWidth() {
-        const view = window.visualViewport && window.visualViewport.width;
-        return Math.min(window.innerWidth || 9999, view || 9999);
-      }
-      function isPhone() { return phoneWidth() <= 768; }
-      function sideOpen(side) {
-        if (!side) return false;
-        const box = side.getBoundingClientRect();
-        if (side.getAttribute("aria-expanded") === "false") return false;
-        if (side.getAttribute("data-collapsed") === "true") return false;
-        return box.width > 40 && box.left > -20;
-      }
-      function closeMenu() {
-        const side = document.querySelector('[data-testid="stSidebar"]');
-        if (!sideOpen(side)) return true;
-        const btn = document.querySelector('[data-testid="stSidebarCollapseButton"] button')
-          || document.querySelector('button[aria-label="Collapse sidebar"]')
-          || Array.from(side.querySelectorAll("button")).find(function (b) {
-            return (b.innerText || "").indexOf("keyboard_double_arrow_left") !== -1;
-          });
-        if (btn) btn.click();
-        return false;
-      }
-      document.addEventListener("click", function (ev) {
-        if (!isPhone()) return;
-        const t = ev.target;
-        const openBtn = t && t.closest && (
-          t.closest('[data-testid="stExpandSidebarButton"]')
-          || t.closest('[data-testid="collapsedControl"]')
-          || t.closest('[data-testid="stSidebarCollapsedControl"]')
-        );
-        if (openBtn) sessionStorage.setItem("desk_phone_menu", "1");
-      }, true);
-      setInterval(function () {
-        if (!isPhone()) return;
-        if (sessionStorage.getItem("desk_phone_menu") === "1") return;
-        closeMenu();
-      }, 400);
-    })();
-    </script>""",
-    unsafe_allow_javascript=True,
-)
-
-if "user" not in st.session_state:
-    _tok = st.query_params.get("s", "")
-    _row = session_get(_tok) if _tok else None
-    if _row:
-        st.session_state.user = {"owner": _row[0], "email": _row[1] or None, "display": _row[2] or "الأستاذ(ة)"}
-        st.session_state["_tok"] = _tok
-        st.session_state["_restore"] = (_row[3], _row[4])
-        st.rerun()
-
-if "user" not in st.session_state:
-    st.markdown(
-        """<div class="hero-card" style="background:#1a2744;color:#f6f1e8;border-radius:20px;padding:28px 26px 22px;margin-bottom:18px">
-        <div style="color:#c4a35a;font-weight:700;font-size:13px">من السابعة أساسي إلى البكالوريا · كل الاختصاصات</div>
-        <h1 style="color:#ffffff !important;margin:8px 0 6px;font-size:34px">مكتبك البيداغوجي</h1>
-        <p style="margin:0;font-size:18px;line-height:1.7;color:#f6f1e8 !important">حضّر حصتك. القرار يبقى لك.</p>
-        </div>
-        <div class="land-cards">
-        <div class="land-card"><strong>الجذاذة</strong><p>المستوى والدرس من البرنامج. المسودة تخرج جاهزة، واسمك على الورقة.</p></div>
-        <div class="land-card"><strong>عرض الدرس</strong><p>من الجذاذة يخرج عرض قصير للتلاميذ. تعدّله قبل أن تراه القسم.</p></div>
-        <div class="land-card"><strong>الفرض وسلّمه</strong><p>الأجزاء والنقاط التي تحددها، ومعها عناصر الإجابة نقطة بنقطة.</p></div>
-        <div class="land-card"><strong>تصحيح الأوراق</strong><p>تصوّر الورقة بكاميرا الهاتف، وتراجع العلامة قبل اعتمادها.</p></div>
-        </div>""",
-        unsafe_allow_html=True,
+          function clearDesk() {
+            try { localStorage.removeItem("desk_session"); } catch (e) {}
+            document.cookie = "desk_session=; Max-Age=0; Path=/; SameSite=Lax";
+          }
+          function freshToken() {
+            var node = document.querySelector("[data-desk-token]");
+            return node ? (node.getAttribute("data-desk-token") || "") : "";
+          }
+          function syncDesk() {
+            try {
+              var url = new URL(window.location.href);
+              if (url.searchParams.get("out") === "1") {
+                clearDesk();
+                url.searchParams.delete("out");
+                window.history.replaceState({}, "", url.toString());
+                return;
+              }
+              var tok = url.searchParams.get("s") || freshToken();
+              if (tok) writeDesk(tok);
+              if (!url.searchParams.get("s")) {
+                var saved = readDesk();
+                if (saved) {
+                  url.searchParams.set("s", saved);
+                  window.location.replace(url.toString());
+                }
+              }
+            } catch (e) {}
+          }
+          syncDesk();
+          setInterval(syncDesk, 500);
+          document.addEventListener("click", function (ev) {
+            const tab = ev.target && ev.target.closest && ev.target.closest('[role="tab"]');
+            if (!tab) return;
+            const label = (tab.innerText || "").replace(/\\s+/g, " ").trim();
+            if (label) localStorage.setItem("desk_tab", label);
+          }, true);
+          let tries = 0;
+          const restoreTab = setInterval(function () {
+            tries += 1;
+            const want = localStorage.getItem("desk_tab") || "";
+            const tabs = Array.from(document.querySelectorAll('[role="tab"]'));
+            const tab = tabs.find(function (t) { return (t.innerText || "").replace(/\\s+/g, " ").trim() === want; });
+            if (tab && tab.getAttribute("aria-selected") !== "true") tab.click();
+            if ((tab && tab.getAttribute("aria-selected") === "true") || tries > 25) clearInterval(restoreTab);
+          }, 200);
+        })();
+        </script>""".replace("__TOK__", (st.session_state.get("_tok") or "")),
+        unsafe_allow_javascript=True,
     )
-    if st.button("ادخل إلى مكتبك", type="primary", use_container_width=True):
-        st.session_state.user = {"email": None, "owner": "guest:" + str(uuid.uuid4()), "display": "الأستاذ(ة)"}
-        st.session_state["_tok"] = session_create(st.session_state.user)
-        st.query_params["s"] = st.session_state["_tok"]
-        st.rerun()
-    st.caption("بالدخول أنت توافق على سياسة الخصوصية، وتبقى مسؤولاً عن استعمال أسماء تلاميذك وفق ضوابط مؤسستك.")
-    st.markdown('<div class="land-mail"><strong>بريدك يحفظ مكتبك. نرسل رمزاً قصيراً، بلا كلمة سر.</strong></div>', unsafe_allow_html=True)
-    email_box("landing")
-    with st.expander("🔒 سياسة الخصوصية والاستعمال"):
-        st.markdown(PRIVACY_TEXT)
-    st.stop()
 
-user = st.session_state.user
-handle_payment_return()
-init_profile_state()
-apply_pending_identity()
-if not isinstance(st.session_state.get("pf_exam_methods"), dict):
-    st.session_state.pf_exam_methods = {}
-if not isinstance(st.session_state.get("pf_grading_methods"), dict):
-    st.session_state.pf_grading_methods = {}
-if "pf_identity_ok" not in st.session_state:
-    st.session_state.pf_identity_ok = bool(str(st.session_state.get("pf_name") or "").strip()
-                                           and str(st.session_state.get("pf_school") or "").strip()
-                                           and str(st.session_state.get("pf_school") or "").strip() != PROFILE_DEFAULTS["school"])
-if not st.session_state.get("_desk_restored"):
-    st.session_state._desk_restored = True
-    _desk = session_load_desk(st.session_state.get("_tok") or "")
-    _photos_old = False
-    if _desk.get("subject"):
-        st.session_state.pf_subject = _desk["subject"]
-        if _desk["subject"] in SUBJECT_CHOICES:
-            st.session_state.subj_pick = _desk["subject"]
-    if _desk.get("grade") in GRADES_SECONDARY:
-        st.session_state.pf_grade = _desk["grade"]
-    if isinstance(_desk.get("grades"), list) and _desk["grades"]:
-        st.session_state.pf_grades = [g for g in _desk["grades"] if g in GRADES_SECONDARY] or st.session_state.pf_grades
-    if _desk.get("section") in SECTIONS:
-        st.session_state.pf_section = _desk["section"]
-    if _desk.get("language") in ("العربية", "الفرنسية", "الإنجليزية"):
-        st.session_state.pf_language = _desk["language"]
-        if _desk.get("language_locked"):
-            st.session_state.pf_language_locked = True
-        elif _desk["language"] != suggested_language(st.session_state.get("pf_subject", ""), st.session_state.get("pf_grade")):
-            st.session_state.pf_language = suggested_language(st.session_state.get("pf_subject", ""), st.session_state.get("pf_grade"))
-            st.session_state.pf_language_locked = False
-    if str(_desk.get("name") or "").strip():
-        st.session_state.pf_name = str(_desk["name"]).strip()
-    if str(_desk.get("school") or "").strip():
-        st.session_state.pf_school = str(_desk["school"]).strip()
-    if _desk.get("identity_ok"):
-        st.session_state.pf_identity_ok = True
-    if _desk.get("prep_grade") in GRADES_SECONDARY:
-        st.session_state.prep_grade = _desk["prep_grade"]
-    if _desk.get("prep_duration") in ("55 دقيقة", "ساعة", "ساعتان"):
-        st.session_state.prep_duration = _desk["prep_duration"]
-    if _desk.get("prep_section") in SECTIONS:
-        st.session_state.prep_section = _desk["prep_section"]
-    _sig = f"{st.session_state.get('pf_subject', '')}|{st.session_state.get('prep_grade') or st.session_state.get('pf_grade')}|{st.session_state.get('prep_section') or SECTION_NONE}"
-    if _desk.get("axis"):
-        st.session_state[f"prep_axis_pick|{_sig}"] = _desk["axis"]
-    if _desk.get("axis") and _desk.get("lesson"):
-        st.session_state[f"prep_lesson_pick|{_sig}|{_desk['axis']}"] = _desk["lesson"]
-    if isinstance(_desk.get("lesson_progress"), dict):
-        st.session_state.lesson_progress = {
-            str(k): v for k, v in _desk["lesson_progress"].items() if isinstance(v, dict)
-        }
-    if isinstance(_desk.get("lesson_built"), dict) and _desk["lesson_built"].get("lesson"):
-        st.session_state._lesson_built = dict(_desk["lesson_built"])
-    if _desk.get("exam_grade") in GRADES_SECONDARY:
-        st.session_state.exam_grade = _desk["exam_grade"]
-    if _desk.get("exam_section") in SECTIONS:
-        st.session_state.exam_section = _desk["exam_section"]
-    if _desk.get("exam_type") in ("فرض مراقبة عدد 1", "فرض مراقبة عدد 2", "فرض تأليفي عدد 1", "فرض تأليفي عدد 2",
-                                  "فرض تأليفي عدد 3", "فرض منزلي", "اختبار"):
-        st.session_state.ex_type = _desk["exam_type"]
-    if _desk.get("exam_duration") in ("ساعة واحدة", "ساعتان", "3 ساعات", "4 ساعات"):
-        st.session_state.ex_duration = _desk["exam_duration"]
-    if isinstance(_desk.get("exam_total"), (int, float)) and 1 <= float(_desk["exam_total"]) <= 100:
-        st.session_state.ex_total = float(_desk["exam_total"])
-    if isinstance(_desk.get("grading_methods"), dict):
-        st.session_state.pf_grading_methods = dict(_desk["grading_methods"])
-    if _desk.get("grade_view") in (1, 2, 3):
-        st.session_state.grade_view = int(_desk["grade_view"])
-    if _desk.get("grade_unlocked") in (1, 2, 3):
-        st.session_state._grade_unlocked = int(_desk["grade_unlocked"])
-    if _desk.get("barem_ok"):
-        st.session_state._barem_ok = _desk["barem_ok"]
-    if str(_desk.get("barem_text") or "").strip():
-        st.session_state._grade_barem_text = str(_desk["barem_text"])
-        st.session_state.barem_text = str(_desk["barem_text"])
-    if _desk.get("grade_exam_pick"):
-        st.session_state.grade_exam_pick = _desk["grade_exam_pick"]
-    _exam_kept = _unpack_named_files(_desk.get("exam_files"))
-    _barem_kept = _unpack_named_files(_desk.get("barem_files"))
-    if _exam_kept:
-        st.session_state._grade_exam_files = _exam_kept
-    if _barem_kept:
-        st.session_state._grade_barem_files = _barem_kept
-    for _shot_name, _shot_bag in (_desk.get("shots") or {}).items():
-        _restored_shots = _unpack_shot_bag(_shot_bag)
-        if _restored_shots:
-            st.session_state[f"_shots_{_shot_name}"] = _restored_shots
-    _photos_old = _photos_expired(_desk.get("photo_saved_at"))
-    if _photos_old:
-        st.session_state._photos_expired_notice = True
-        st.session_state.pop("photo_saved_at", None)
-    else:
-        if _desk.get("photo_saved_at"):
-            st.session_state.photo_saved_at = _desk.get("photo_saved_at")
-        _calib_kept = _unpack_page_bag(_desk.get("calib_bag"))
-        if _calib_kept:
-            st.session_state.calib_bag = _calib_kept
-        _grade_kept = _unpack_page_bag(_desk.get("grade_bag"))
-        if _grade_kept:
-            st.session_state.grade_bag = _grade_kept
-    if isinstance(_desk.get("calib_cur"), int):
-        st.session_state.calib_cur = _desk["calib_cur"]
-    if str(_desk.get("class_name") or "").strip():
-        st.session_state.class_name = str(_desk["class_name"])
-    if isinstance(_desk.get("grade_rows"), list) and _desk["grade_rows"] and "grades" not in st.session_state:
-        st.session_state.grades = _desk["grade_rows"]
-    _pending_kept = _unpack_pending(_desk.get("grade_pending"))
-    if (not _photos_old) and _pending_kept and _pending_kept.get("pages"):
-        st.session_state._grade_pending = _pending_kept
-if st.session_state.pop("_apply_prep_grade", False):
-    _pg = st.session_state.get("prep_grade")
-    if _pg:
-        st.session_state.pf_grade = _pg
-        _taught = st.session_state.get("pf_grades")
-        if not isinstance(_taught, list) or _pg not in _taught:
-            st.session_state.pf_grades = list(_taught or []) + [_pg]
-        apply_suggested_language(_pg)
-if st.session_state.pop("_apply_exam_grade", False):
-    _eg = st.session_state.get("exam_grade")
-    if _eg:
-        st.session_state.pf_grade = _eg
-        _taught = st.session_state.get("pf_grades")
-        if not isinstance(_taught, list) or _eg not in _taught:
-            st.session_state.pf_grades = list(_taught or []) + [_eg]
-        if _eg not in NO_SECTION_GRADES and st.session_state.get("exam_section") in SECTIONS:
-            st.session_state.pf_section = st.session_state.exam_section
-        apply_suggested_language(_eg)
-for _k in ("lesson", "exam"):
-    if f"chat_id_{_k}" not in st.session_state:
-        reset_chat(_k)
-_rs = st.session_state.pop("_restore", None)
-if _rs:
-    for _k, _cid in zip(("lesson", "exam"), _rs):
-        if _cid:
-            try:
-                load_chat(_cid, _k)
-            except Exception:
-                log.exception("restore chat")
-    if _rs[0]:
-        st.session_state._lesson_resume_done = True
-    if _rs[1]:
-        st.session_state._exam_resume_done = True
-if not st.session_state.get("draft_lesson") and not st.session_state.get("_lesson_resume_done"):
-    st.session_state._lesson_resume_done = True
-    try:
-        for _cid, _title, _time, _typ in get_all_chats(user["owner"]):
-            if _typ == "lesson" and load_draft(_cid):
-                load_chat(_cid, "lesson")
-                _draft = st.session_state.get("draft_lesson") or {}
-                st.session_state._lesson_resumed_title = _draft.get("title") or _title
-                break
-    except Exception:
-        log.exception("resume lesson")
-if not st.session_state.get("draft_exam") and not st.session_state.get("_exam_resume_done"):
-    st.session_state._exam_resume_done = True
-    try:
-        for _cid, _title, _time, _typ in get_all_chats(user["owner"]):
-            if _typ == "exam" and load_draft(_cid):
-                load_chat(_cid, "exam")
-                _draft = st.session_state.get("draft_exam") or {}
-                st.session_state._exam_resumed_title = _draft.get("title") or _title
-                break
-    except Exception:
-        log.exception("resume exam")
-_tk = st.session_state.get("_tok")
-if _tk:
-    _cur = (st.session_state.get("chat_id_lesson", ""), st.session_state.get("chat_id_exam", ""))
-    if st.session_state.get("_saved_chats") != _cur:
-        session_save_chats(_tk, *_cur)
-        st.session_state["_saved_chats"] = _cur
+    st.markdown("""<style>
+    :root { --ink:#1a2744; --paper:#f4efe6; --red:#8E1B2C; --red-d:#6d1220; --gold:#c4a35a; }
+    .stApp { background: var(--paper); color: #1c1917; }
+    [data-testid="stMain"], [data-testid="stMainBlockContainer"],
+    section[data-testid="stSidebar"] { direction: rtl; }
+    [data-testid="stHeader"], [data-testid="stToolbar"] { direction: ltr; }
+    [data-testid="stTextInput"] input, [data-testid="stTextArea"] textarea { text-align: right; }
+    [data-testid="InputInstructions"],
+    [data-testid="stTextInput"] [data-testid="InputInstructions"],
+    [data-testid="stTextArea"] [data-testid="InputInstructions"],
+    [data-testid="stNumberInput"] [data-testid="InputInstructions"] {
+      display: none !important; visibility: hidden !important; height: 0 !important; overflow: hidden !important; }
+    [data-testid="stMain"], [data-testid="stMainBlockContainer"], [data-testid="stAppViewContainer"] {
+      overflow-x: hidden !important; max-width: 100% !important; }
+    [data-testid="stMarkdownContainer"], [data-testid="stMarkdownContainer"] p,
+    [data-testid="stMarkdownContainer"] li, [data-testid="stMarkdownContainer"] h1,
+    [data-testid="stMarkdownContainer"] h2, [data-testid="stMarkdownContainer"] h3,
+    [data-testid="stMarkdownContainer"] h4, [data-testid="stExpander"] {
+      max-width: 100% !important; overflow-wrap: anywhere; word-break: break-word; }
+    [data-testid="stMarkdownContainer"] p, [data-testid="stMarkdownContainer"] li,
+    [data-testid="stMarkdownContainer"] h1, [data-testid="stMarkdownContainer"] h2,
+    [data-testid="stMarkdownContainer"] h3, [data-testid="stMarkdownContainer"] h4,
+    [data-testid="stExpander"] summary, [data-testid="stExpander"] [data-testid="stMarkdownContainer"] {
+      unicode-bidi: plaintext; text-align: start; }
+    [data-testid="stMarkdownContainer"] table {
+      display: block; max-width: 100%; overflow-x: auto; }
+    [data-testid="stMarkdownContainer"] pre, [data-testid="stMarkdownContainer"] code {
+      white-space: pre-wrap !important; overflow-wrap: anywhere; max-width: 100%; }
+    iframe { max-width: 100% !important; }
+    [data-testid="stMultiSelect"] { max-width: 100% !important; }
+    [data-testid="stMultiSelect"] [data-baseweb="select"] > div {
+      min-height: 48px !important; height: auto !important; flex-wrap: wrap !important; }
+    [data-testid="stMultiSelect"] [data-baseweb="tag"] {
+      max-width: 100% !important; height: auto !important; white-space: normal !important;
+      background: #fff !important; color: #1a2744 !important; border: 1px solid #eadfce !important; }
+    [data-testid="stMultiSelect"] [data-baseweb="tag"] span,
+    [data-testid="stMultiSelect"] [data-baseweb="tag"] div {
+      white-space: normal !important; overflow: visible !important; text-overflow: unset !important;
+      color: #1a2744 !important; max-width: 100% !important; }
+    [data-baseweb="popover"] [role="option"],
+    [data-baseweb="menu"] li, [role="listbox"] [role="option"],
+    [data-baseweb="popover"] [role="option"] *,
+    [role="listbox"] [role="option"] * {
+      white-space: normal !important; height: auto !important; max-height: none !important;
+      line-height: 1.45 !important; overflow: visible !important; text-overflow: unset !important;
+      overflow-wrap: anywhere; }
+    .picked-lessons {
+      background: #fff; border: 1px solid #eadfce; border-radius: 14px; padding: 12px 14px; margin: 8px 0 12px; }
+    .picked-lessons strong { display: block; color: #1a2744 !important; margin-bottom: 6px; }
+    .picked-lessons p { margin: 0 0 6px; color: #1a2744 !important; line-height: 1.55; }
+    .land-cards {
+      display: grid; grid-template-columns: repeat(2, minmax(0, 1fr)); gap: 12px; margin: 0 0 18px; }
+    .land-card {
+      background: #fff; border: 1px solid #eadfce; border-radius: 16px; padding: 16px 16px 14px; }
+    .land-card strong { display: block; color: #1a2744 !important; font-size: 18px; margin-bottom: 6px; }
+    .land-card p { margin: 0; color: #5c5346 !important; font-size: 15px; line-height: 1.7; }
+    .land-mail {
+      background: #fff; border: 1px solid #eadfce; border-radius: 16px; padding: 14px 16px 6px; margin: 8px 0 12px; }
+    .hero-card { border-bottom: 3px solid #c4a35a; }
+    .desk-hero {
+      background: #1a2744; color: #f6f1e8; border-radius: 20px; padding: 22px 24px 18px;
+      margin: 4px 0 16px; border-bottom: 3px solid #c4a35a; }
+    .desk-hero .kicker { color: #c4a35a !important; font-weight: 700; font-size: 13px; }
+    .desk-hero h2 { color: #ffffff !important; margin: 6px 0 6px; font-size: 28px; }
+    .desk-hero p { color: #f6f1e8 !important; margin: 0; font-size: 16px; line-height: 1.7; }
+    .empty-desk {
+      background: #fff; border: 1px dashed #d8cbb8; border-radius: 16px; padding: 28px 22px; text-align: center; }
+    .empty-desk strong { display: block; color: #1a2744; font-size: 18px; margin-bottom: 6px; }
+    .empty-desk p { color: #5c5346 !important; margin: 0; }
+    .paper-card {
+      background: #fff; border: 1px solid #eadfce; border-radius: 16px; padding: 16px 16px 8px; margin: 8px 0 12px; }
+    .paper-card.teacher {
+      background: #fffaf3; border-right: 4px solid #8E1B2C; }
+    .paper-card .paper-kicker { color: #8E1B2C !important; font-weight: 700; font-size: 13px; }
+    .paper-card h3 { color: #1a2744 !important; margin: 4px 0 8px; }
+    .paper-card p { color: #5c5346 !important; margin: 0 0 8px; }
+    .ready-strip {
+      background: #fff; border: 1px solid #eadfce; border-right: 4px solid #8E1B2C;
+      border-radius: 14px; padding: 12px 16px; margin: 8px 0 14px; }
+    .ready-strip strong { color: #1a2744; }
+    .ready-strip span { color: #5c5346; }
+    [data-testid="stHeader"] { background: transparent; }
+    h1, h2, h3 { color: var(--ink) !important; }
+    .hero-card, .hero-card h1, .hero-card h2, .hero-card p, .hero-card span, .hero-card div,
+    .hero-card [data-testid="stMarkdownContainer"] p, .hero-card [data-testid="stMarkdownContainer"] span,
+    .hero-card h1 span { color: #f6f1e8 !important; }
+    [data-testid="stCaption"] { color: #5c5346 !important; font-size: 16px !important; line-height: 1.7 !important; }
+    .desk-note {
+      background: #fff; border: 1px solid #eadfce; border-radius: 14px;
+      padding: 12px 14px; margin: 0 0 10px; color: #1a2744 !important;
+      font-size: 16px; line-height: 1.7; }
+    .desk-note strong { color: #1a2744 !important; }
+    [data-testid="stExpandSidebarButton"], [data-testid="collapsedControl"] {
+      width: auto !important; background: var(--ink); color: #fff !important; border-radius: 999px; padding: 6px 14px; }
+    button[kind="primary"], [data-testid="stBaseButton-primary"] {
+      background: var(--red) !important; border: none !important; color: #fff !important;
+      border-radius: 12px !important; font-weight: 700 !important;
+      box-shadow: 0 8px 18px rgba(142, 27, 44, .22); }
+    button[kind="primary"]:hover, [data-testid="stBaseButton-primary"]:hover {
+      background: var(--red-d) !important; }
+    .stButton > button {
+      border-radius: 12px !important; border-color: #e4d9c8 !important; font-weight: 600; }
+    [data-testid="stFileUploaderDropzone"] {
+      background: #fff !important; border: 2px dashed var(--red) !important; border-radius: 16px !important; }
+    [data-testid="stFileUploaderDropzone"] button {
+      background: var(--ink) !important; color: #fff !important; border: none !important; border-radius: 10px !important; }
+    [data-testid="stCameraInput"] {
+      background: #fff; border: 2px solid var(--red); border-radius: 16px; padding: 8px; }
+    [data-testid="stCameraInput"] video, [data-testid="stCameraInput"] img {
+      width: 100% !important; max-height: 72vh !important; object-fit: contain !important; border-radius: 12px; }
+    .cam-desk {
+      background: #fff; border: 1px solid #eadfce; border-radius: 20px; padding: 16px; margin: 8px 0 14px; }
+    .cam-desk h3 { margin: 0 0 6px; color: #1a2744 !important; font-size: 22px; }
+    .cam-desk p { margin: 0; color: #5c5346 !important; line-height: 1.7; }
+    .grade-scope {
+      background: #fff; border: 1px solid #eadfce; border-radius: 14px;
+      padding: 10px 14px; margin: 4px 0 10px; color: #1a2744 !important; font-weight: 700; }
+    .grade-steps { display: flex; gap: 8px; margin: 4px 0 16px; }
+    .grade-step {
+      flex: 1; background: #fff; border: 1px solid #eadfce; border-radius: 14px;
+      padding: 10px 8px; text-align: center; color: #5c5346 !important; font-weight: 700; line-height: 1.45; }
+    .grade-step b { display: block; font-size: 13px; color: inherit !important; }
+    .grade-step span { display: block; font-size: 15px; color: inherit !important; }
+    .grade-step.now { border-color: #8E1B2C; color: #8E1B2C !important; background: #fff7f6; }
+    .grade-step.done { border-color: #1a2744; color: #1a2744 !important; background: #f7f4ee; }
+    .grade-step-nav-mark { display: none; }
+    .grade-first {
+      background: #fffaf3; border: 1px solid #eadfce; border-radius: 16px;
+      padding: 14px 16px; margin: 8px 0 12px; line-height: 1.85; color: #1c1917 !important; }
+    .grade-first p { margin: 0 0 8px; color: #1c1917 !important; }
+    .grade-first p:last-child { margin: 0; }
+    .grade-review {
+      background: #fff; border: 1px solid #eadfce; border-radius: 16px;
+      padding: 12px 14px; margin: 8px 0 12px; }
+    .grade-review h3 { margin: 0 0 6px; color: #1a2744 !important; }
+    .grade-review p { margin: 0; color: #5c5346 !important; line-height: 1.7; }
+    .grade-total {
+      font-size: 28px; font-weight: 800; color: #1a2744 !important; margin: 4px 0 8px; }
+    .grade-unsure {
+      background: #fff7f6; border: 1px solid #8E1B2C; border-radius: 12px;
+      padding: 8px 10px; margin: 0 0 8px; color: #8E1B2C !important; font-weight: 700; }
+    .paper-cam {
+      background: #111827; color: #fff; border-radius: 20px; padding: 12px; margin: 10px 0 8px;
+      box-shadow: 0 16px 40px rgba(17, 24, 39, .28); }
+    .paper-cam-stage {
+      position: relative; width: 100%; min-height: min(68vh, 620px); background: #000;
+      border-radius: 16px; overflow: hidden; }
+    .paper-cam-stage video, .paper-cam-stage img {
+      position: relative; z-index: 1; width: 100%; height: min(68vh, 620px);
+      object-fit: contain; background: #111; display: block; }
+    .paper-cam-stage video {
+      transform: translateZ(0); -webkit-transform: translateZ(0);
+      background: #000; }
+    .paper-cam-stage video[hidden], .paper-cam-stage img[hidden] { display: none !important; }
+    .paper-cam-native {
+      display: flex; align-items: center; justify-content: center; position: relative;
+      width: 100%; min-height: 56px; margin-top: 8px; border-radius: 14px;
+      background: #fff; color: #1a2744 !important; font-weight: 800; font-size: 18px; }
+    .paper-cam-native[hidden], .paper-cam-retry[hidden] { display: none !important; }
+    .paper-cam-native input { position: absolute; inset: 0; width: 100%; height: 100%; opacity: 0; }
+    .paper-cam-retry {
+      width: 100%; min-height: 48px; margin-top: 8px; border: 0; border-radius: 12px;
+      background: #334155; color: #fff !important; font-weight: 800; }
+    .paper-cam-frame {
+      pointer-events: none; z-index: 2; position: absolute; inset: 8% 7%; border: 2px solid rgba(255,255,255,.85);
+      border-radius: 10px; }
+    .paper-cam-hint {
+      z-index: 3; position: absolute; left: 0; right: 0; top: 12px; text-align: center; color: #fff;
+      font-weight: 700; text-shadow: 0 1px 8px #000; }
+    .paper-cam-bar {
+      display: grid !important; grid-template-columns: repeat(2, minmax(0, 1fr)) !important;
+      gap: 8px; padding: 14px 6px 6px; align-items: center; }
+    .paper-cam-bar-live { grid-template-columns: 1fr !important; }
+    .paper-cam-bar-live .paper-cam-shot-row { gap: 18px; }
+    .paper-cam-bar-live .paper-cam-side { max-width: 160px; }
+    .paper-cam-shot-row {
+      grid-column: 1 / -1; display: flex; justify-content: center; align-items: center; padding-top: 4px; }
+    .paper-cam-shutter {
+      width: 78px !important; height: 78px !important; min-width: 78px !important; max-width: 78px !important;
+      min-height: 78px !important; max-height: 78px !important; padding: 0 !important;
+      border-radius: 50% !important; aspect-ratio: 1 / 1 !important; box-sizing: border-box !important;
+      border: 5px solid #fff !important; background: #8E1B2C !important; color: #fff !important;
+      box-shadow: 0 0 0 4px rgba(255,255,255,.25); cursor: pointer; flex: 0 0 78px !important;
+      display: inline-flex !important; align-items: center; justify-content: center; }
+    .paper-cam-side {
+      min-width: 0; width: 100%; border: 0 !important; border-radius: 12px !important; padding: 12px 6px; font-weight: 700;
+      background: #1f2937 !important; color: #fff !important; cursor: pointer; font-size: 14px; }
+    .paper-cam-status { text-align: center; color: #f6f1e8 !important; margin: 8px 0 0; font-size: 14px; }
+    .paper-cam-preview-actions { display: flex; gap: 10px; justify-content: center; padding: 12px 4px 4px; }
+    .paper-cam-preview-actions button {
+      flex: 1; border: 0 !important; border-radius: 12px !important; padding: 14px 10px; font-weight: 800; cursor: pointer; }
+    .paper-cam-keep { background: #8E1B2C !important; color: #fff !important; }
+    .paper-cam-retake { background: #fff !important; color: #1a2744 !important; }
+    .paper-cam-hint { color: #fff !important; }
+    .paper-cam button, .paper-cam button span, .paper-cam button p,
+    .paper-cam-side, .paper-cam-side span, .paper-cam-keep, .paper-cam-keep span {
+      color: #ffffff !important; -webkit-text-fill-color: #ffffff !important; }
+    .paper-cam-retake, .paper-cam-retake span, .paper-cam-retake p {
+      color: #1a2744 !important; -webkit-text-fill-color: #1a2744 !important; }
+    .phone-shot { margin: 8px 0 12px; }
+    .phone-shot-main, .phone-shot-front {
+      display: flex; align-items: center; justify-content: center;
+      width: 100%; min-height: 64px; border-radius: 16px; font-weight: 800; font-size: 20px;
+      cursor: pointer; border: 0; }
+    .phone-shot-main { position: relative; background: #8E1B2C; color: #fff !important; box-shadow: 0 8px 18px rgba(142, 27, 44, .22); }
+    .phone-shot-main input { position: absolute; inset: 0; width: 100%; height: 100%; opacity: 0; cursor: pointer; }
+    .phone-shot-front {
+      margin-top: 8px; min-height: 52px; background: #fff; color: #1a2744 !important;
+      border: 1px solid #e4d9c8; font-size: 16px; }
+    .phone-shot-status { text-align: center; color: #5c5346 !important; margin: 8px 0 0; font-size: 14px; }
+    .gallery-pick {
+      display: grid; grid-template-columns: 1fr 1fr; gap: 10px; margin: 8px 0 12px; }
+    .gallery-pick-btn {
+      position: relative; display: flex; flex-direction: column; align-items: center; justify-content: center;
+      min-height: 84px; border: 1px solid #e4d9c8; border-radius: 16px; background: #fff; cursor: pointer; }
+    .gallery-pick-btn b { color: #1a2744 !important; font-size: 18px; pointer-events: none; }
+    .gallery-pick-btn span { color: #5c5346 !important; font-size: 13px; pointer-events: none; }
+    .gallery-pick-btn input { position: absolute; inset: 0; width: 100%; height: 100%; opacity: 0; cursor: pointer; }
+    .paper-cam-native {
+      display: flex; align-items: center; justify-content: center; position: relative;
+      width: 100%; min-height: 64px; margin: 0 0 10px; border-radius: 14px;
+      background: #8E1B2C; color: #fff !important; -webkit-text-fill-color: #fff !important;
+      font-weight: 800; font-size: 20px; }
+    .paper-cam-native input { position: absolute; inset: 0; width: 100%; height: 100%; opacity: 0; }
+    .paper-cam .paper-cam-side { width: 100%; min-height: 52px; }
+    .paper-cam-take {
+      grid-column: 1 / -1; width: 100%; min-height: 56px; border: 0; border-radius: 14px;
+      background: #8E1B2C; color: #fff !important; font-weight: 800; font-size: 18px; cursor: pointer; }
+    .paper-cam[hidden], .phone-shot[hidden] { display: none !important; }
+    .paper-cam .paper-cam-bar .paper-cam-shutter,
+    .paper-cam button.paper-cam-shutter {
+      width: 78px !important; max-width: 78px !important; min-width: 78px !important;
+      height: 78px !important; max-height: 78px !important; min-height: 78px !important;
+      flex: 0 0 78px !important; padding: 0 !important; aspect-ratio: 1 / 1 !important;
+      margin: 0 auto !important; }
+    .page-strip { display: flex; gap: 8px; overflow-x: auto; padding: 6px 0 2px; }
+    .page-chip {
+      background: #fffaf3; border: 1px solid #eadfce; border-radius: 12px; padding: 8px 10px;
+      min-width: 88px; text-align: center; color: #1a2744; font-weight: 700; }
+    [data-testid="stTabs"] [role="tablist"] {
+      display: flex !important; flex-wrap: wrap !important; gap: 6px !important;
+      overflow: visible !important; width: 100% !important; }
+    [data-testid="stTabs"] button, [data-testid="stTabs"] [role="tab"] {
+      color: var(--ink) !important; opacity: 1 !important; visibility: visible !important;
+      white-space: normal !important; overflow: visible !important; text-overflow: unset !important;
+      min-width: max-content !important; max-width: none !important; height: auto !important;
+      padding: 8px 10px !important; font-size: 15px !important; font-weight: 700 !important; }
+    [data-testid="stTabs"] button p, [data-testid="stTabs"] [role="tab"] p,
+    [data-testid="stTabs"] button span, [data-testid="stTabs"] [role="tab"] span,
+    [data-testid="stTabs"] button div, [data-testid="stTabs"] [role="tab"] div {
+      color: var(--ink) !important; opacity: 1 !important; visibility: visible !important;
+      white-space: normal !important; overflow: visible !important; text-overflow: unset !important; }
+    [data-testid="stTabs"] button[aria-selected="true"],
+    [data-testid="stTabs"] [role="tab"][aria-selected="true"] {
+      color: var(--red) !important; border-bottom-color: var(--red) !important; font-weight: 800 !important; }
+    [data-testid="stTabs"] button[aria-selected="true"] p,
+    [data-testid="stTabs"] [role="tab"][aria-selected="true"] p,
+    [data-testid="stTabs"] button[aria-selected="true"] span,
+    [data-testid="stTabs"] [role="tab"][aria-selected="true"] span {
+      color: var(--red) !important; }
+    .stButton > button, .stButton > button p, .stButton > button span {
+      color: var(--ink) !important; opacity: 1 !important; visibility: visible !important;
+      white-space: normal !important; overflow: visible !important; }
+    .stButton > button:disabled, .stButton > button:disabled p, .stButton > button:disabled span,
+    .stButton > button[disabled], .stButton > button[disabled] p, .stButton > button[disabled] span {
+      opacity: 0.45 !important; }
+    button[kind="primary"], [data-testid="stBaseButton-primary"],
+    button[kind="primary"] p, [data-testid="stBaseButton-primary"] p,
+    button[kind="primary"] span, [data-testid="stBaseButton-primary"] span {
+      color: #fff !important; }
+    label, label p, [data-testid="stWidgetLabel"], [data-testid="stWidgetLabel"] p,
+    [data-testid="stMarkdownContainer"] p, [data-testid="stMarkdownContainer"] span {
+      color: #1c1917 !important; opacity: 1 !important; }
+    @media (max-width: 768px) {
+      [data-testid="stMainBlockContainer"] { padding-bottom: 88px !important; }
+      [data-testid="stHorizontalBlock"] { flex-wrap: wrap !important; }
+      [data-testid="stHorizontalBlock"] > div { min-width: 100% !important; flex: 1 1 100% !important; }
+      [data-testid="stTabs"] button, [data-testid="stTabs"] [role="tab"] {
+        flex: 1 1 46% !important; min-width: 46% !important; }
+      .paper-cam-stage, .paper-cam-stage video, .paper-cam-stage img {
+        min-height: 64vh; height: 64vh; }
+      .paper-cam-side { min-width: 0; width: 100%; font-size: 13px; }
+      .paper-cam .paper-cam-bar .paper-cam-shutter { margin: 0 auto; }
+      .grade-step { padding: 8px 4px; }
+      .grade-step span { font-size: 13px; }
+      .stButton > button { min-height: 52px !important; }
+      .phone-shot-main { min-height: 68px; font-size: 22px; }
+      .land-cards { grid-template-columns: 1fr; }
+      .hero-card h1 { font-size: 28px !important; }
+    }
+    [data-baseweb="input"] > div, [data-baseweb="textarea"] > div, [data-baseweb="select"] > div {
+      background: #fff !important; border-radius: 10px !important; }
+    section[data-testid="stSidebar"] {
+      background: linear-gradient(180deg, #1a2744 0%, #12182b 100%); border-left: 3px solid var(--gold); }
+    section[data-testid="stSidebar"] h1, section[data-testid="stSidebar"] h2, section[data-testid="stSidebar"] h3,
+    section[data-testid="stSidebar"] label, section[data-testid="stSidebar"] p,
+    section[data-testid="stSidebar"] .stCaption, section[data-testid="stSidebar"] span {
+      color: #f6f1e8 !important; }
+    section[data-testid="stSidebar"] [data-testid="stMetricValue"],
+    section[data-testid="stSidebar"] [data-testid="stMetricLabel"] { color: var(--gold) !important; }
+    section[data-testid="stSidebar"] [data-baseweb="select"] span,
+    section[data-testid="stSidebar"] [data-baseweb="input"] input,
+    section[data-testid="stSidebar"] textarea {
+      color: #1c1917 !important;
+    }
+    [data-testid="stExpandSidebarButton"] svg, [data-testid="collapsedControl"] svg { fill: #fff !important; color: #fff !important; }
+    [data-testid="stExpandSidebarButton"]::after, [data-testid="collapsedControl"]::after {
+      content: " المادة والمستوى"; font-size: 14px; font-weight: 700; margin-inline-start: 6px; }
+    div[data-testid="stVerticalBlockBorderWrapper"] {
+      background: #fff; border-radius: 16px !important; border-color: #eadfce !important; }
+    section[data-testid="stSidebar"] label,
+    section[data-testid="stSidebar"] label p,
+    section[data-testid="stSidebar"] [data-testid="stWidgetLabel"],
+    section[data-testid="stSidebar"] [data-testid="stWidgetLabel"] p,
+    section[data-testid="stSidebar"] [data-testid="stMarkdownContainer"] p,
+    section[data-testid="stSidebar"] [data-testid="stMarkdownContainer"] span,
+    section[data-testid="stSidebar"] .stButton > button,
+    section[data-testid="stSidebar"] .stButton > button p,
+    section[data-testid="stSidebar"] .stButton > button span {
+      color: #f6f1e8 !important; }
+    section[data-testid="stSidebar"] [data-baseweb="select"] span,
+    section[data-testid="stSidebar"] [data-baseweb="input"] input,
+    section[data-testid="stSidebar"] textarea {
+      color: #1c1917 !important; }
+    [data-testid="stMarkdownContainer"] .hero-card,
+    [data-testid="stMarkdownContainer"] .hero-card p,
+    [data-testid="stMarkdownContainer"] .hero-card span,
+    [data-testid="stMarkdownContainer"] .hero-card div,
+    [data-testid="stMarkdownContainer"] .hero-card h1 {
+      color: #f6f1e8 !important; }
+    [data-testid="stMarkdownContainer"] .hero-card div:first-child { color: #c4a35a !important; }
+    [data-testid="stMarkdownContainer"] .land-card strong,
+    [data-testid="stMarkdownContainer"] .land-mail strong { color: #1a2744 !important; }
+    [data-testid="stMarkdownContainer"] .land-card p { color: #5c5346 !important; }
+    [data-testid="stMarkdownContainer"] .desk-hero,
+    [data-testid="stMarkdownContainer"] .desk-hero p,
+    [data-testid="stMarkdownContainer"] .desk-hero span,
+    [data-testid="stMarkdownContainer"] .desk-hero div,
+    [data-testid="stMarkdownContainer"] .desk-hero h2 {
+      color: #f6f1e8 !important; }
+    [data-testid="stMarkdownContainer"] .desk-hero .kicker { color: #c4a35a !important; }
+    [data-testid="stMarkdownContainer"] .desk-hero h2 { color: #ffffff !important; }
+    [data-testid="stMarkdownContainer"] .ready-strip strong { color: #1a2744 !important; }
+    [data-testid="stMarkdownContainer"] .ready-strip span { color: #5c5346 !important; }
+    [data-testid="stMarkdownContainer"] .empty-desk strong { color: #1a2744 !important; }
+    [data-testid="stMarkdownContainer"] .empty-desk p { color: #5c5346 !important; }
+    [data-testid="stMarkdownContainer"] .paper-card .paper-kicker { color: #8E1B2C !important; }
+    [data-testid="stMarkdownContainer"] .paper-card h3 { color: #1a2744 !important; }
+    .stApp, [data-testid="stMarkdownContainer"] p { font-size: 16px; line-height: 1.7; }
+    .stButton > button, [data-testid="stBaseButton-secondary"] { min-height: 48px !important; }
+    button[kind="primary"], [data-testid="stBaseButton-primary"] { min-height: 56px !important; font-size: 18px !important; }
+    [data-testid="stTextInput"] input, [data-testid="stSelectbox"] div[data-baseweb="select"] { min-height: 48px; }
+    @media (max-width: 768px) {
+      .stButton > button { width: 100%; }
+    }
+    html, body, .stApp, [data-testid="stAppViewContainer"], [data-testid="stMain"] {
+      color-scheme: light !important; }
+    .stApp, [data-testid="stAppViewContainer"], [data-testid="stHeader"] {
+      background: #f4efe6 !important; color: #1a2744 !important; }
+    section[data-testid="stSidebar"],
+    section[data-testid="stSidebar"] > div,
+    [data-testid="stSidebarContent"] {
+      background: #1a2744 !important; }
+    [data-testid="stTextInput"] input,
+    [data-testid="stTextArea"] textarea,
+    [data-testid="stNumberInput"] input,
+    [data-testid="stDateInput"] input,
+    [data-baseweb="input"], [data-baseweb="input"] > div,
+    [data-baseweb="base-input"],
+    [data-baseweb="textarea"], [data-baseweb="textarea"] > div,
+    [data-baseweb="select"] > div {
+      background-color: #fff !important;
+      color: #1a2744 !important;
+      -webkit-text-fill-color: #1a2744 !important;
+      caret-color: #1a2744 !important; }
+    [data-testid="stTextInput"] input::placeholder,
+    [data-testid="stTextArea"] textarea::placeholder,
+    [data-baseweb="input"] input::placeholder,
+    [data-baseweb="textarea"] textarea::placeholder {
+      color: #5c5346 !important;
+      -webkit-text-fill-color: #5c5346 !important;
+      opacity: 1 !important; }
+    [data-baseweb="select"] span, [data-baseweb="select"] div {
+      color: #1a2744 !important; -webkit-text-fill-color: #1a2744 !important; }
+    [data-baseweb="popover"], [data-baseweb="menu"], ul[role="listbox"], [role="option"] {
+      background: #fff !important; color: #1a2744 !important; }
+    [role="option"] span, [role="option"] div { color: #1a2744 !important; }
+    [data-testid="stMain"] .stButton > button:not([kind="primary"]):not([data-testid="stBaseButton-primary"]),
+    [data-testid="stMain"] .stButton > button:not([kind="primary"]):not([data-testid="stBaseButton-primary"]) p,
+    [data-testid="stMain"] .stButton > button:not([kind="primary"]):not([data-testid="stBaseButton-primary"]) span {
+      background: #fff !important; color: #1a2744 !important; }
+    [data-testid="stMain"] label, [data-testid="stMain"] label p,
+    [data-testid="stMain"] [data-testid="stWidgetLabel"] p,
+    [data-testid="stMain"] [data-testid="stMarkdownContainer"] p {
+      color: #1a2744 !important; }
+    section[data-testid="stSidebar"] [data-baseweb="select"] span,
+    section[data-testid="stSidebar"] [data-baseweb="select"] div,
+    section[data-testid="stSidebar"] input,
+    section[data-testid="stSidebar"] textarea {
+      color: #1a2744 !important; -webkit-text-fill-color: #1a2744 !important; }
+    section[data-testid="stSidebar"] .stButton > button,
+    section[data-testid="stSidebar"] .stButton > button p,
+    section[data-testid="stSidebar"] .stButton > button span {
+      background: #fff !important;
+      color: #1a2744 !important;
+      -webkit-text-fill-color: #1a2744 !important; }
+    </style>""", unsafe_allow_html=True)
 
-# =====================================================================
-# القائمة الجانبية: الحساب + السجل
-# =====================================================================
-def _end_session():
-    _t = st.session_state.get("_tok")
-    if _t:
-        session_drop(_t)
-    st.session_state.clear()
-    try:
-        st.query_params.clear()
-        st.query_params["out"] = "1"
-    except Exception:
-        pass
-
-
-with st.sidebar:
-    if user["email"]:
-        st.caption(f"👤 {user['email']}")
-        st.caption("يبقى مكتبك مفتوحاً على هذا الجهاز حتى تضغط خروج.")
-        if st.button("🚪 خروج", use_container_width=True):
-            _end_session()
-            st.rerun()
-    else:
-        st.caption("👤 أنت زائر. ادخل ببريدك ليحفظ مكتبك.")
-        if st.button("📧 دخول ببريدي", use_container_width=True):
-            _end_session()
-            st.rerun()
-    if LIMITS_ENABLED:
-        st.caption(quota_line())
-    if user.get("email"):
-        if st.button("الاشتراك", use_container_width=True):
-            st.session_state["_need_pay"] = True
-            st.rerun()
-
-    _pending_programme = st.session_state.pop("_pending_programme", None)
-    if isinstance(_pending_programme, dict):
-        _focus_lesson_programme(
-            _pending_programme.get("subject"),
-            _pending_programme.get("grade"),
-            _pending_programme.get("section") or SECTION_NONE,
-        )
-    st.divider()
-    st.subheader("📋 بيانات المادة")
-    if prof("subject").strip() and prof("subject") != SUBJECT_CHOICES[0]:
-        st.caption(f"المادة الحالية: {prof('subject')}. غيّرها من صفحة الجذاذة.")
-    with st.expander("مادة أخرى"):
-        st.text_input("اكتب اسم المادة", key="pf_subject", placeholder="مثال: التربية المدنية")
-    st.session_state.pf_cycle = "إعدادي وثانوي"
-    if st.session_state.pf_grade not in GRADES_SECONDARY:
-        st.session_state.pf_grade = GRADES_SECONDARY[0]
-    if not isinstance(st.session_state.get("pf_grades"), list) or not st.session_state.pf_grades:
-        st.session_state.pf_grades = [st.session_state.pf_grade]
-    st.multiselect("المستويات التي أدرّسها", GRADES_SECONDARY, key="pf_grades")
-    taught = st.session_state.pf_grades or [st.session_state.pf_grade]
-    if st.session_state.pf_grade not in taught:
-        st.session_state.pf_grade = taught[0]
-    st.selectbox("مستوى الحصة الحالية", taught, key="pf_grade", on_change=pick_current_grade)
-    if st.session_state.get("_seen_pf_grade") and st.session_state._seen_pf_grade != st.session_state.pf_grade:
-        st.session_state.prep_grade = st.session_state.pf_grade
-        st.session_state.exam_grade = st.session_state.pf_grade
-        follow_paper_language(st.session_state.pf_grade)
-    st.session_state._seen_pf_grade = st.session_state.pf_grade
-    if st.session_state.pf_grade in GRADES_SECONDARY:
-        remember_taught_grade(st.session_state.pf_grade)
-    if st.session_state.pf_grade not in NO_SECTION_GRADES:
-        if st.session_state.pf_section not in SECTIONS:
-            st.session_state.pf_section = SECTION_NONE
-        st.selectbox("الشعبة / الاختصاص", SECTIONS, key="pf_section")
-    apply_suggested_language(st.session_state.get("pf_grade"))
-    st.selectbox("لغة المحتوى", ["العربية", "الفرنسية", "الإنجليزية"], key="pf_language", on_change=lock_language)
-    st.selectbox("تصميم الورقة", list(DOC_DESIGNS), key="pf_doc_design",
-                 help="يسري على الجذاذة والفرض وسلّم الإصلاح وجدول النقط والتقرير.")
-    if st.session_state.get("_tok"):
-        _desk_now = _desk_snapshot()
-        if st.session_state.get("_saved_desk") != _desk_now:
-            session_save_desk(st.session_state["_tok"], _desk_now)
-            st.session_state["_saved_desk"] = _desk_now
-
-    st.divider()
-    st.subheader("📂 محفوظاتي")
-    n1, n2 = st.columns(2)
-    n1.button("➕ جذاذة", on_click=reset_chat, args=("lesson",), use_container_width=True)
-    n2.button("➕ فرض", on_click=reset_chat, args=("exam",), use_container_width=True)
-    for c_id, c_title, c_time, c_type in get_all_chats(user["owner"]):
-        kind = "lesson" if c_type in ("lesson",) else "exam"
-        row = st.columns([6, 1])
-        row[0].button(f"{'📄' if kind == 'lesson' else '📝'} {c_title}", key=f"open_{c_id}", help=c_time,
-                      on_click=load_chat, args=(c_id, kind), use_container_width=True)
-        row[1].button("🗑", key=f"del_{c_id}", help="حذف", on_click=remove_chat, args=(c_id, kind))
-
-    if user["email"]:
-        st.divider()
-        with st.expander("🔒 الخصوصية وبياناتي"):
-            st.markdown(PRIVACY_TEXT)
-            if CONTACT_EMAIL:
-                st.caption(f"للدعم: {CONTACT_EMAIL}")
-            sure = st.checkbox("أؤكد حذف حسابي وكل محادثاتي نهائياً", key="confirm_delete")
-            if st.button("🗑 احذف بياناتي", disabled=not sure, use_container_width=True):
-                delete_account_data(user["email"])
-                _end_session()
-                st.rerun()
-        if ADMIN_EMAIL and user["email"] == ADMIN_EMAIL:
-            with st.expander("🛠 لوحة المشرف"):
-                accs, n_chats = admin_stats()
-                st.write(f"عدد الأساتذة: {len(accs)} — عدد المحادثات: {n_chats}")
-                st.dataframe(pd.DataFrame(accs, columns=["البريد", "الاستعمال", "التسجيل"]), use_container_width=True)
-                pending = pending_payments()
-                st.write(f"طلبات الدفع المعلّقة: {len(pending)}")
-                for pay_id, email, plan, amount, method, status, created in pending:
-                    st.caption(f"{pay_id} · {email} · {PAY_PLANS.get(plan, {}).get('label', plan)} · {amount} د · {method} · {created}")
-                    if st.button("فعّل هذا الاشتراك", key=f"admin_pay_{pay_id}", use_container_width=True):
-                        if activate_payment(pay_id):
-                            st.success("فُعّل الاشتراك.")
-                            st.rerun()
-                voices = admin_voices()
-                st.write(f"أصوات الأساتذة: {len(voices)}")
-                for voice_id, email, kind, note, named, display_name, created, reply, replied in voices:
-                    who = display_name if named and display_name else "بلا اسم"
-                    st.caption(f"{created} · {email} · {VOICE_LABELS.get(kind, kind)} · {who}")
-                    if note:
-                        st.write(note)
-                    if reply:
-                        st.caption(f"رد سابق: {reply}")
-                    st.text_area("رد المكتب", key=f"admin_voice_reply_{voice_id}", height=70, max_chars=VOICE_NOTE_MAX)
-                    if st.button("أرسل الرد", key=f"admin_voice_send_{voice_id}", use_container_width=True):
-                        if reply_voice(voice_id, st.session_state.get(f"admin_voice_reply_{voice_id}", "")):
-                            st.success("وصل الرد إلى مكتب الأستاذ.")
-                            st.rerun()
-                        else:
-                            st.error("اكتب الرد ثم أرسله.")
-                _ev = events_summary()
-                if _ev:
-                    _df = pd.DataFrame(_ev, columns=["أستاذ", "النوع", "نجاح", "رموز", "الوقت", "الخطأ"])
-                    st.write(f"نداءات الذكاء: {len(_df)} — الفاشلة: {int((_df['نجاح'] == 0).sum())} — الرموز: {int(_df['رموز'].sum()):,}")
-                    st.dataframe(_df.groupby("أستاذ").agg(نداءات=("النوع", "count"), رموز=("رموز", "sum")).reset_index(), use_container_width=True)
-                    _bad = _df[_df["نجاح"] == 0].tail(10)
-                    if len(_bad):
-                        st.caption("آخر الأخطاء")
-                        st.dataframe(_bad[["الوقت", "النوع", "الخطأ"]], use_container_width=True)
-
-# =====================================================================
-# التبويبات
-# =====================================================================
-if LIMITS_ENABLED:
-    st.markdown(f'<div class="desk-note"><strong>حد هذا الشهر.</strong> {quota_line()}</div>', unsafe_allow_html=True)
-if st.session_state.pop("_pay_ok", False):
-    st.success("تم الدفع. اشتراكك مفعّل، ومكتبك محفوظ.")
-if st.session_state.pop("_pay_fail", False):
-    st.error("تعذر تأكيد الدفع. أعد المحاولة أو استعمل التحويل.")
-if user.get("email") and (st.session_state.get("_need_pay") or quota_left("lesson") == 0 or quota_left("exam") == 0 or quota_left("paper") == 0):
-    with st.expander("الاشتراك ومتابعة العمل", expanded=True):
-        subscription_box("desk")
-st.markdown(
-    '<div class="desk-note">جذاذاتك وفروضك وعلاماتك تبقى ما دام حسابك موجوداً. صور أوراق التلاميذ تُحفظ 14 يوماً ثم تُحذف. أوراقك لا تُستخدم لتدريب عام.</div>',
-    unsafe_allow_html=True,
-)
-if st.session_state.pop("_photos_expired_notice", False):
-    st.caption("حُذفت صور أوراق التلاميذ بعد 14 يوماً. العلامات بقيت.")
-if not prof("subject").strip():
-    st.caption("اختر المادة من صفحة الجذاذة لتظهر المحاور والدروس.")
-
-if identity_ready():
-    st.caption(f"على الورقة: {prof('name')} · {prof('school')}")
-    with st.expander("عدّل الاسم أو المعهد", expanded=False):
-        _idn = st.text_input("الاسم واللقب", value=prof("name"), key="identity_name_edit")
-        _ids = st.text_input("المعهد أو المدرسة", value=prof("school"), key="identity_school_edit")
-        if st.button("احفظ التعديل", key="identity_edit_save", use_container_width=True):
-            if save_identity(_idn, _ids):
-                st.rerun()
-            else:
-                st.warning("اكتب الاسم واسم المعهد.")
-else:
-    with st.expander("اسمك ومعهدك على الورقة", expanded=False):
-        st.caption("أول مرة فقط. اكتبهما كما تريد ظهورهما على الجذاذة والفرض، بالعربية أو بالفرنسية. بعد ذلك يظهران وحدهما، ويمكنك تعديلهما.")
-        ic1, ic2 = st.columns(2)
-        _idn = ic1.text_input("الاسم واللقب", key="identity_name")
-        _ids = ic2.text_input("المعهد أو المدرسة", key="identity_school", placeholder="مثال: المعهد الثانوي بقرطاج")
-        if st.button("احفظ الاسم والمعهد", type="primary", key="identity_save", use_container_width=True):
-            if save_identity(_idn, _ids):
-                st.rerun()
-            else:
-                st.warning("اكتب الاسم واسم المعهد قبل إخراج الورقة.")
-
-tab_lesson, tab_exam, tab_grader, tab_profile = st.tabs(["📄 جذاذاتي", "📝 فروضي", "🔍 تصحيح الأوراق", "👤 ملفي"])
-st.caption("اختر الدرس، راجع المسودة، ثم حمّلها.")
-
-
-# ---------- ملفي (يُنفَّذ أولاً لتكون القيم محدّثة) ----------
-def profile_ui():
-    st.subheader("ملفي البيداغوجي")
-    st.caption("املأه مرة واحدة. اسمك ومؤسستك وطريقتك تُطبع على كل جذاذة وفرض من بعد.")
-    c1, c2 = st.columns(2)
-    c1.text_input("الاسم واللقب (يظهر في الوثائق)", key="pf_name")
-    c2.text_input("المؤسسة", key="pf_school")
-    st.caption("المادة والمستوى تختارهما من صفحة الجذاذة. اللغة تتبع المادة والمستوى، ويمكنك تغييرها هنا.")
-    st.slider("درجة الإبداع", 0.1, 1.0, step=0.1, key="pf_creativity", help="0.1 دقيق جداً (رياضيات)، 1.0 إبداعي (تاريخ)")
-    color_picker_ui("profile")
-
-    st.markdown("#### 🧭 طريقتي في العمل")
-    st.caption("اكتب بكلامك كيف تحضّر درسك وكيف تبني امتحانك، أو دع التطبيق يتعلمها من وثائقك السابقة.")
-    pc1, pc2 = st.columns([3, 1])
-    with pc1:
-        preset = st.selectbox("قالب جاهز حسب المجال (اختياري، تعدّله كما تشاء)", [PRESET_NONE] + list(PRESETS), key="preset_pick")
-    with pc2:
-        st.write("")
-        preset_go = st.button("تطبيق القالب", key="preset_go", use_container_width=True)
-    if preset_go and preset != PRESET_NONE:
-        st.session_state["replace_method_lesson"] = PRESETS[preset]["lesson"]
-        st.session_state["replace_method_exam"] = PRESETS[preset]["exam"]
-        st.rerun()
-    for kind, label, ph in (
-        ("lesson", "طريقتي في تحضير الدرس", "مثال: أبدأ بوضعية انطلاق، ثم سند ووثيقة، ثم أنشطة، وأختم بتقييم من 3 أسئلة."),
-        ("exam", "طريقتي في بناء الامتحان", "مثال: جزء للمعرفة (8 ن)، جزء للتطبيق (8 ن)، ووضعية إدماجية (4 ن)."),
-        ("grading", "طريقتي في التصحيح", "مثال: أخصم نصف نقطة على الإملاء، ولا أعطي العلامة كاملة دون تعليل، وأحتسب المنهجية."),
-    ):
-        replace = st.session_state.pop(f"replace_method_{kind}", None)
-        if replace:
-            st.session_state[f"pf_method_{kind}"] = replace
-        pending = st.session_state.pop(f"pending_method_{kind}", None)
-        if pending:
-            cur = st.session_state.get(f"pf_method_{kind}", "").strip()
-            st.session_state[f"pf_method_{kind}"] = (cur + "\n\n" if cur else "") + pending
-        st.text_area(label, key=f"pf_method_{kind}", height=140, placeholder=ph)
-    st.text_area("ملاحظات خاصة (مؤسستي، منهاجي، تفضيلاتي...)", key="pf_notes", height=90)
-
-    with st.expander("قلّد طريقتي: صوّر وثيقة سابقة أو اختر ملفها"):
-        kind_label = st.radio("نوع الوثيقة", ["جذاذة", "امتحان"], horizontal=True, key="mimic_kind")
-        st.caption("اضغط «صوّر الصفحة» وضع الورقة داخل الإطار. تحتها صور وملفات.")
-        imgs = capture_sources("mimic", file_label="📁 أو اختر صورة أو PDF أو أي ملف")
-        if st.button("🔍 حلّل أسلوبي", key="mimic_go"):
-            if not imgs:
-                st.warning("ارفع ملفاً واحداً على الأقل.")
-            else:
-                with st.spinner("جاري تحليل أسلوبك..."):
-                    try:
-                        res = extract_style([f.getvalue() for f in imgs if is_image_name(f.name)], kind_label,
-                                            [t for t in (doc_to_text(f.name, f.getvalue()) for f in imgs if not is_image_name(f.name)) if t])
-                        st.session_state["pending_method_" + ("lesson" if kind_label == "جذاذة" else "exam")] = res
-                        st.rerun()
-                    except Exception as e:
-                        log.exception("mimic")
-                        st.error(friendly_error(e))
-        st.caption("يُضاف الوصف إلى خانة «طريقتي» أعلاه لتراجعه وتعدّله قبل الحفظ.")
-
-    if st.button("💾 حفظ ملفي", type="primary", key="save_profile"):
-        if str(st.session_state.get("pf_name") or "").strip() and str(st.session_state.get("pf_school") or "").strip():
-            st.session_state.pf_identity_ok = True
-        if user["email"]:
-            save_profile(user["email"], {k: st.session_state.get(f"pf_{k}", PROFILE_DEFAULTS[k]) for k in PROFILE_DEFAULTS})
-            st.success("تم حفظ ملفك ✅")
-        else:
-            st.info("أنت زائر: التعديلات مطبّقة في هذه الجلسة فقط. ادخل ببريدك لحفظ ملفك.")
-    voice_box()
-
-
-with tab_profile:
-    profile_ui()
-
-LANG = prof("language")
-
-# ---------- الجذاذة ----------
-MIXED_NEXT_SUBJECTS = {"اللغة العربية", "اللغة الفرنسية", "اللغة الإنجليزية"}
-
-
-def _next_lesson_step(subject, grade, section, axis, lesson):
-    hints = usable_hints(lesson_hints(subject, grade, section))
-    if not hints:
-        return {"kind": "empty"}
-    axes = list(hints)
-    generic = len(axes) == 1 and axes[0] == "دروس البرنامج"
-    if axis not in hints:
-        if generic:
-            axis = axes[0]
-        else:
-            return {"kind": "manual"}
-    lessons = list(hints.get(axis) or [])
-    if lesson not in lessons:
-        return {"kind": "custom"}
-    if lessons.index(lesson) + 1 < len(lessons):
-        return {"kind": "lesson", "axis": axis, "lesson": lessons[lessons.index(lesson) + 1], "generic": generic}
-    if subject in MIXED_NEXT_SUBJECTS and not generic:
-        return {"kind": "axis_end", "axis": axis, "generic": False}
-    if axes.index(axis) + 1 < len(axes):
-        nxt = axes[axes.index(axis) + 1]
-        first = (hints.get(nxt) or [None])[0]
-        if first:
-            return {"kind": "axis", "axis": nxt, "lesson": first, "generic": False}
-    return {"kind": "end"}
-
-
-def _remember_lesson_progress(axis, lesson, custom=False):
-    sig = _lesson_sig()
-    bag = dict(st.session_state.get("lesson_progress") or {})
-    bag[sig] = {"axis": str(axis or ""), "lesson": str(lesson or ""), "custom": bool(custom), "sig": sig}
-    st.session_state.lesson_progress = bag
-    st.session_state._lesson_built = dict(bag[sig])
-    st.session_state.pop("_lesson_pending_progress", None)
-
-
-def _commit_pending_lesson_progress():
-    pending = st.session_state.get("_lesson_pending_progress")
-    if isinstance(pending, dict) and str(pending.get("lesson") or "").strip():
-        _remember_lesson_progress(pending.get("axis"), pending.get("lesson"), custom=pending.get("custom"))
-
-
-def _sig_parts(sig):
-    parts = str(sig or "").split("|")
-    if len(parts) == 3 and parts[0] and parts[1]:
-        return parts[0], parts[1], parts[2] or SECTION_NONE
-    return None
-
-
-def _built_lesson_ref():
-    sig = _lesson_sig()
-    draft = st.session_state.get("draft_lesson") or {}
-    saved = draft.get("_programme") if isinstance(draft, dict) and isinstance(draft.get("_programme"), dict) else None
-    if not saved and isinstance(draft, dict) and draft.get("title"):
-        saved = _find_lesson_programme(draft.get("title"), draft.get("field"))
-    if isinstance(saved, dict) and str(saved.get("lesson") or "").strip():
-        section = saved.get("section") or SECTION_NONE
-        if saved.get("grade") in NO_SECTION_GRADES:
-            section = SECTION_NONE
-        return {
-            "axis": saved.get("axis"),
-            "lesson": saved.get("lesson"),
-            "custom": bool(saved.get("custom")),
-            "sig": _lesson_sig(saved.get("subject") or prof("subject"), saved.get("grade"), section),
-        }
-    built = st.session_state.get("_lesson_built")
-    if isinstance(built, dict) and str(built.get("lesson") or "").strip():
-        built_sig = str(built.get("sig") or "")
-        if built_sig == sig:
-            return built
-    last = (st.session_state.get("lesson_progress") or {}).get(sig)
-    if isinstance(last, dict) and str(last.get("lesson") or "").strip():
-        return last
-    title = str(draft.get("title") or "").strip()
-    field = str(draft.get("field") or "").strip()
-    grade = st.session_state.get("prep_grade") or prof("grade")
-    section = st.session_state.get("prep_section") or SECTION_NONE
-    hints = usable_hints(lesson_hints(prof("subject"), grade, section))
-    if title and hints:
-        if field in hints and title in (hints.get(field) or []):
-            return {"axis": field, "lesson": title, "custom": False, "sig": sig}
-        for axis, lessons in hints.items():
-            if title in (lessons or []):
-                return {"axis": axis, "lesson": title, "custom": False, "sig": sig}
-    axis = st.session_state.get(f"prep_axis_pick|{sig}")
-    lesson = st.session_state.get(f"prep_lesson_pick|{sig}|{axis}") if axis else None
-    if not axis and hints and len(hints) == 1:
-        axis = next(iter(hints))
-        lesson = st.session_state.get(f"prep_lesson_pick|{sig}|{axis}")
-    return {"axis": axis or field, "lesson": lesson or title, "custom": False, "sig": sig}
-
-
-def _next_lesson_html(step, after_draft=False):
-    kind = (step or {}).get("kind")
-    if kind == "lesson":
-        axis_line = "" if step.get("generic") else f"<p>المحور: {html.escape(step.get('axis') or '')}</p>"
-        tail = "راجعه، ثم اضغط حضّر الحصة التالية. المسودة تُبنى بعد موافقتك." if after_draft else "يمكنك تغييره قبل بناء المسودة."
-        return (
-            '<div class="paper-card"><div class="paper-kicker">الحصة التالية</div>'
-            f"<h3>الدرس التالي: {html.escape(step.get('lesson') or '')}</h3>"
-            f"{axis_line}<p>{tail}</p></div>"
-        )
-    if kind == "axis":
-        tail = "راجعه، ثم اضغط حضّر الحصة التالية. المسودة تُبنى بعد موافقتك." if after_draft else "يمكنك تغييره قبل بناء المسودة."
-        return (
-            '<div class="paper-card"><div class="paper-kicker">الحصة التالية</div>'
-            f"<h3>انتهى هذا المحور. التالي: {html.escape(step.get('axis') or '')}</h3>"
-            f"<p>أول درس فيه: {html.escape(step.get('lesson') or '')}</p>"
-            f"<p>{tail}</p></div>"
-        )
-    if kind == "axis_end":
-        return (
-            '<div class="paper-card"><div class="paper-kicker">الحصة التالية</div>'
-            "<h3>انتهى هذا الباب.</h3>"
-            "<p>اختر الباب التالي أو درساً آخر. القرار يبقى لك.</p></div>"
-        )
-    if kind == "end":
-        return (
-            '<div class="paper-card"><div class="paper-kicker">الحصة التالية</div>'
-            "<h3>هذا آخر درس في قائمة هذا المستوى.</h3>"
-            "<p>اختر درساً آخر، أو اكتبه بنفسك.</p></div>"
-        )
-    if kind == "empty":
-        return (
-            '<div class="paper-card"><div class="paper-kicker">الحصة التالية</div>'
-            "<h3>اكتب الدرس التالي بنفسك.</h3>"
-            "<p>قائمة هذا المستوى وهذه المادة غير محمّلة هنا.</p></div>"
-        )
-    if kind in ("custom", "manual"):
-        return (
-            '<div class="paper-card"><div class="paper-kicker">الحصة التالية</div>'
-            "<h3>اختر الدرس التالي من القائمة، أو اكتبه.</h3>"
-            "<p>هذا العنوان ليس في قائمة البرنامج، لذلك لا يُقترح درس بعده.</p></div>"
-        )
-    return ""
-
-
-def _apply_next_lesson(step, subject=None, grade=None, section=None):
-    if not step or step.get("kind") not in ("lesson", "axis"):
-        return False
-    subject = subject or prof("subject")
-    grade = grade or st.session_state.get("prep_grade") or prof("grade")
-    section = section or st.session_state.get("prep_section") or SECTION_NONE
-    if grade in NO_SECTION_GRADES:
-        section = SECTION_NONE
-    current_section = st.session_state.get("prep_section") or SECTION_NONE
-    if grade in NO_SECTION_GRADES:
-        current_section = SECTION_NONE
-    if subject != prof("subject") or grade != (st.session_state.get("prep_grade") or prof("grade")) or section != current_section:
-        st.session_state._pending_programme = {"subject": subject, "grade": grade, "section": section}
-    sig = _lesson_sig(subject, grade, section)
-    st.session_state[f"prep_axis_pick|{sig}"] = step["axis"]
-    st.session_state[f"prep_lesson_pick|{sig}|{step['axis']}"] = step["lesson"]
-    return True
-
-
-def _propose_next_lesson():
-    if st.session_state.get("draft_lesson") or st.session_state.get("_lesson_pending_progress"):
-        return
-    grade = st.session_state.get("prep_grade") or prof("grade")
-    section = st.session_state.get("prep_section") or SECTION_NONE
-    if grade not in NO_SECTION_GRADES and section not in SECTIONS:
-        section = SECTION_NONE
-    sig = _lesson_sig(prof("subject"), grade, section)
-    last = (st.session_state.get("lesson_progress") or {}).get(sig)
-    if not isinstance(last, dict) or not str(last.get("lesson") or "").strip():
-        st.session_state.pop("_lesson_next_hint", None)
-        return
-    step = _next_lesson_step(prof("subject"), grade, section, last.get("axis"), last.get("lesson"))
-    st.session_state._lesson_next_hint = step
-    if step.get("kind") not in ("lesson", "axis"):
-        return
-    axis_now = st.session_state.get(f"prep_axis_pick|{sig}")
-    lesson_now = st.session_state.get(f"prep_lesson_pick|{sig}|{axis_now}") if axis_now else None
-    if not axis_now:
-        hints = usable_hints(lesson_hints(prof("subject"), grade, section))
-        if len(hints) == 1:
-            axis_now = next(iter(hints))
-            lesson_now = st.session_state.get(f"prep_lesson_pick|{sig}|{axis_now}")
-    if lesson_now in (None, "", last.get("lesson"), step.get("lesson")):
-        _apply_next_lesson(step)
-
-
-def _advance_lesson_pick():
-    """Move the prep form to the next official lesson, if the lists are showing."""
-    ref = _built_lesson_ref()
-    parts = _sig_parts(ref.get("sig")) or (
-        prof("subject"),
-        st.session_state.get("prep_grade") or prof("grade"),
-        st.session_state.get("prep_section") or SECTION_NONE,
-    )
-    step = _next_lesson_step(parts[0], parts[1], parts[2], ref.get("axis"), ref.get("lesson"))
-    if _apply_next_lesson(step, parts[0], parts[1], parts[2]):
-        st.session_state._lesson_advanced = "axis" if step.get("kind") == "axis" else "next"
-        st.session_state._lesson_next_hint = step
-        return
-    st.session_state._lesson_advanced = step.get("kind") or "manual"
-    st.session_state._lesson_next_hint = step
-
-
-with tab_lesson:
-    _subj = prof("subject") or "مادتك"
-    _lvl = grade_label()
-    _has_draft = bool(st.session_state.get("draft_lesson"))
-    _hero = (
-        "الورقة أمامك. عدّل ما لا يناسب قسمك، ثم حمّلها. القرار يبقى لك."
-        if _has_draft else
-        "اختر الدرس من البرنامج، أو اكتبه إن لم تجده. المسودة تخرج بعدها، وأنت تعدّلها قبل الطباعة."
-    )
-    st.markdown(
-        f"""<div class="desk-hero">
-        <div class="kicker">حصة اليوم · {_subj} · {_lvl}</div>
-        <h2>{"راجع جذاذتك" if _has_draft else "حضّر حصتي"}</h2>
-        <p>{_hero}</p>
-        </div>""",
-        unsafe_allow_html=True,
-    )
-    if st.session_state.get("_lesson_resumed_title") and _has_draft:
-        st.caption(f"عدت إلى آخر جذاذة: {st.session_state._lesson_resumed_title}")
-    if not _has_draft and st.session_state.get("_lesson_advanced") in ("next", "axis", "axis_end", "end", "empty", "custom", "manual"):
-        _adv_html = _next_lesson_html(st.session_state.get("_lesson_next_hint") or {"kind": st.session_state.get("_lesson_advanced")}, after_draft=False)
-        if _adv_html:
-            st.markdown(_adv_html, unsafe_allow_html=True)
-    if not _has_draft:
-        st.markdown(
-            """<div class="paper-card">
-            <div class="paper-kicker">عرض الدرس</div>
-            <h3>بعد مراجعة الجذاذة يظهر عرض الدرس.</h3>
-            <p>الجذاذة ورقتك.</p>
-            </div>""",
-            unsafe_allow_html=True,
-        )
-
-    def _lesson_form(rebuild=False):
-        with st.container(border=True):
-            st.markdown("#### بيانات الحصة")
-            st.caption("اختر المادة، ثم المستوى، ثم المحور، ثم الدرس. بعدها اضغط ابنِ المسودة.")
-            if st.session_state.get("subj_pick") not in SUBJECT_CHOICES:
-                st.session_state.subj_pick = prof("subject") if prof("subject") in SUBJECT_CHOICES else SUBJECT_CHOICES[0]
-            st.selectbox("المادة", SUBJECT_CHOICES, key="subj_pick", on_change=pick_subject)
-            if st.session_state.get("prep_grade") not in GRADES_SECONDARY:
-                st.session_state.prep_grade = prof("grade") if prof("grade") in GRADES_SECONDARY else GRADES_SECONDARY[0]
-            g1, g2 = st.columns(2)
-            prep_grade = g1.selectbox("مستوى هذه الحصة", GRADES_SECONDARY, key="prep_grade", on_change=pick_prep_grade)
-            prep_duration = g2.selectbox("مدة الحصة", ["55 دقيقة", "ساعة", "ساعتان"], key="prep_duration")
-            prep_section = SECTION_NONE
-            if prep_grade not in NO_SECTION_GRADES:
-                if st.session_state.get("prep_section") not in SECTIONS:
-                    st.session_state.prep_section = prof("section") if prof("section") in SECTIONS else SECTION_NONE
-                prep_section = st.selectbox("شعبة هذه الحصة", SECTIONS, key="prep_section")
-            if not rebuild:
-                _propose_next_lesson()
-                _hint = st.session_state.get("_lesson_next_hint")
-                if _hint and not st.session_state.get("_lesson_advanced"):
-                    _hint_html = _next_lesson_html(_hint, after_draft=False)
-                    if _hint_html:
-                        st.markdown(_hint_html, unsafe_allow_html=True)
-            hints = usable_hints(lesson_hints(prof("subject"), prep_grade, prep_section)) if prof("subject").strip() and prof("subject") != SUBJECT_CHOICES[0] else {}
-            hint_sig = f"{prof('subject')}|{prep_grade}|{prep_section}"
-            if not prof("subject").strip() or prof("subject") == SUBJECT_CHOICES[0]:
-                st.caption("بعد اختيار المادة والمستوى تظهر أسماء المحاور، ثم أسماء الدروس.")
-                prep_axis, prep_title = "", ""
-            elif hints:
-                axes = list(hints)
-                generic_axis = len(axes) == 1 and axes[0] == "دروس البرنامج"
-                if generic_axis:
-                    st.caption("دروس البرنامج لهذا المستوى. اضغط الدرس، أو اكتبه إن أردت إضافة درس.")
-                    prep_axis = axes[0]
-                    lesson_options = hints[prep_axis] + ["أكتب درساً آخر"]
-                    lesson_key = f"prep_lesson_pick|{hint_sig}|{prep_axis}"
-                    if st.session_state.get(lesson_key) not in lesson_options:
-                        st.session_state.pop(lesson_key, None)
-                    lesson_pick = st.selectbox("الدرس", lesson_options, key=lesson_key)
-                    prep_title = st.text_input("اكتب الدرس", key="prep_lesson") if lesson_pick == "أكتب درساً آخر" else lesson_pick
-                else:
-                    st.caption("محاور ودروس البرنامج لهذا المستوى. اضغط فقط، واكتب إن أردت إضافة محور أو درس.")
-                    axis_options = axes + ["أكتب بنفسي"]
-                    axis_key = f"prep_axis_pick|{hint_sig}"
-                    if st.session_state.get(axis_key) not in axis_options:
-                        st.session_state.pop(axis_key, None)
-                    axis_pick = st.selectbox("المحور", axis_options, key=axis_key)
-                    prep_axis = st.text_input("اكتب المحور", key="prep_axis") if axis_pick == "أكتب بنفسي" else axis_pick
-                    if axis_pick == "أكتب بنفسي":
-                        prep_title = st.text_input("الدرس", key="prep_lesson", placeholder="عنوان الدرس")
-                    else:
-                        lesson_options = hints[axis_pick] + ["أكتب درساً آخر"]
-                        lesson_key = f"prep_lesson_pick|{hint_sig}|{axis_pick}"
-                        if st.session_state.get(lesson_key) not in lesson_options:
-                            st.session_state.pop(lesson_key, None)
-                        lesson_pick = st.selectbox("الدرس", lesson_options, key=lesson_key)
-                        prep_title = st.text_input("اكتب الدرس", key="prep_lesson") if lesson_pick == "أكتب درساً آخر" else lesson_pick
-            elif not subject_taught(prof("subject"), prep_grade, prep_section):
-                st.caption("هذه المادة لا تُدرَّس في هذا المستوى. اختر مادة أخرى.")
-                prep_axis, prep_title = "", ""
-            else:
-                st.caption("لهذا المستوى وهذه المادة تكتب المحور والدرس بنفسك.")
-                p1, p2 = st.columns(2)
-                prep_axis = p1.text_input("المحور", key="prep_axis", placeholder="مثال: الأعداد والحساب")
-                prep_title = p2.text_input("الدرس", key="prep_lesson", placeholder="عنوان الدرس")
-            prep_source = st.radio("مصدر المحتوى", ["أعتمد على البرنامج وعنوان الدرس", "أرفع صفحات من الكتاب أو صورة"],
-                                   horizontal=True, key="prep_source")
-            prep_files = []
-            if prep_source.startswith("أرفع"):
-                st.caption("اضغط «صوّر الصفحة» وضع الورقة داخل الإطار.")
-                prep_files = capture_sources("prep_lesson", file_label="📁 أو اختر صورة أو PDF أو أي ملف")
-            prep_note = st.text_input("ملاحظة قصيرة (اختياري)", key="prep_note", placeholder="مثال: ركّز على التمارين")
-            _go = "أعد بناء المسودة" if rebuild else "ابنِ المسودة"
-            st.caption(f"لغة هذه الجذاذة: {paper_language_for(prep_grade)}. تتبع المادة والمستوى.")
-            if st.button(_go, type="secondary" if rebuild else "primary", key="prep_go", use_container_width=True):
-                if not prof("subject").strip():
-                    st.warning("اختر المادة من صفحة الجذاذة أولاً.")
-                elif not str(prep_title or "").strip():
-                    st.warning("اختر الدرس أو اكتبه أولاً.")
-                elif prep_source.startswith("أرفع") and not prep_files:
-                    st.warning("ارفع صفحة واحدة على الأقل، أو اختر الاعتماد على عنوان الدرس.")
-                else:
-                    st.session_state._apply_prep_grade = True
-                    st.session_state.pop("_lesson_advanced", None)
-                    st.session_state.pop("_lesson_next_hint", None)
-                    _hints_now = usable_hints(lesson_hints(prof("subject"), prep_grade, prep_section))
-                    _axis_now = str(prep_axis or "").strip()
-                    _title_now = str(prep_title or "").strip()
-                    _custom_now = True
-                    if _hints_now:
-                        if _axis_now in _hints_now and _title_now in (_hints_now.get(_axis_now) or []):
-                            _custom_now = False
-                        elif len(_hints_now) == 1:
-                            _only = next(iter(_hints_now))
-                            if _title_now in (_hints_now.get(_only) or []):
-                                _axis_now = _only
-                                _custom_now = False
-                    st.session_state._lesson_pending_progress = {
-                        "axis": _axis_now, "lesson": _title_now, "custom": _custom_now,
-                    }
-                    _sec = prep_section if prep_grade not in NO_SECTION_GRADES else SECTION_NONE
-                    _level = prep_grade if prep_grade in NO_SECTION_GRADES or _sec in ("", SECTION_NONE) else f"{prep_grade} {_sec}"
-                    bits = [
-                        f"ابنِ جذاذة كاملة للدرس: {str(prep_title).strip()}.",
-                        f"المستوى: {_level}.",
-                        f"مدة الحصة: {prep_duration}.",
-                    ]
-                    if str(prep_axis or "").strip():
-                        bits.append(f"المحور: {str(prep_axis).strip()}.")
-                    if prep_note.strip():
-                        bits.append(f"ملاحظة الأستاذ: {prep_note.strip()}.")
-                    bits.append("استعمل القالب: الأهداف، التمهيد، الأنشطة، التقويم، الزمن، الموارد. وزّع الزمن بحيث يساوي مدة الحصة.")
-                    st.session_state["force_turn_lesson"] = (" ".join(bits), prep_files)
-                    st.session_state["_shots_prep_lesson"] = []
-                    st.session_state.pop("_lesson_resumed_title", None)
-                    st.rerun()
-
-    if _has_draft:
-        st.markdown(
-            """<div class="ready-strip">
-            <strong>الجذاذة جاهزة للمراجعة.</strong>
-            <span> المسودة وفّرت عليك الكتابة من الصفر. بقي التعديل والاعتماد، ثم التحميل.</span>
-            </div>""",
-            unsafe_allow_html=True,
-        )
-        lesson_attach = st.checkbox("إرفاق صور الصفحات كملحق", key="lesson_attach")
-        color_picker_ui("lesson")
-        preview_lesson(LANG, lesson_attach)
-        _built_ref = _built_lesson_ref()
-        _built_parts = _sig_parts(_built_ref.get("sig")) or (
-            prof("subject"),
-            st.session_state.get("prep_grade") or prof("grade"),
-            st.session_state.get("prep_section") or SECTION_NONE,
-        )
-        _next_step = _next_lesson_step(
-            _built_parts[0],
-            _built_parts[1],
-            _built_parts[2],
-            _built_ref.get("axis"),
-            _built_ref.get("lesson"),
-        )
-        _next_html = _next_lesson_html(_next_step, after_draft=True)
-        if _next_html:
-            st.markdown(_next_html, unsafe_allow_html=True)
-        n1, n2 = st.columns(2)
-        if n1.button("حضّر الحصة التالية", type="primary", use_container_width=True, key="next_lesson"):
-            _advance_lesson_pick()
-            reset_chat("lesson")
-            st.session_state._lesson_resume_done = True
-            st.session_state.pop("lesson_deck", None)
-            st.session_state.pop("_lesson_resumed_title", None)
-            st.rerun()
-        n2.caption("تبقى المادة والمستوى والمدة. الاختيار ينتقل، والمسودة تُبنى بعد موافقتك.")
-        _lesson_edit_open = bool(st.session_state.get("_shots_chat_lesson"))
-        with st.expander("عدّل بالكلام", expanded=_lesson_edit_open):
-            st.caption("اكتب التعديل كما تقوله لزميل: أضف مثالاً، اختصر التمهيد، غيّر التقويم.")
-            workshop("lesson", "اطلب تعديلاً على الجذاذة...", lesson_system, LessonTurn, prof("creativity"), handle_forced=False)
-        with st.expander("غيّر الدرس أو أعد البناء", expanded=bool(st.session_state.get("_shots_prep_lesson"))):
-            _lesson_form(rebuild=True)
-    else:
-        _lesson_form(rebuild=False)
-        preview_lesson(LANG, False)
-    _forced_lesson = st.session_state.pop("force_turn_lesson", None)
-    if _forced_lesson:
-        run_turn("lesson", _forced_lesson[0], _forced_lesson[1], lesson_system, LessonTurn, prof("creativity"), bill=True)
-
-# ---------- الامتحان ----------
-with tab_exam:
-    _subj = prof("subject") or "مادتك"
-    _has_exam = bool(st.session_state.get("draft_exam"))
-    _exam_grade = st.session_state.get("exam_grade") or st.session_state.get("prep_grade") or prof("grade")
-    st.markdown(
-        f"""<div class="desk-hero">
-        <div class="kicker">فرض اليوم · {_subj} · {_exam_grade}</div>
-        <h2>{"راجع فرضك وسلّمه" if _has_exam else "حضّر فرضك"}</h2>
-        <p>{"راجع ورقة التلميذ وورقة الإصلاح قبل الطباعة." if _has_exam else "اختر الدروس ونوع الفرض. تخرج ورقة التلميذ وورقة الإصلاح معاً، وأنت تعدّلهما قبل الطباعة."}</p>
-        </div>""",
-        unsafe_allow_html=True,
-    )
-    if st.session_state.get("_exam_resumed_title") and _has_exam:
-        st.caption(f"عدت إلى آخر فرض: {st.session_state._exam_resumed_title}")
-
-    def _exam_method_box():
-        saved = ""
-        methods = prof("exam_methods")
-        if isinstance(methods, dict):
-            saved = str(methods.get(exam_method_key()) or "").strip()
-        if st.session_state.pop("_exam_method_saved", False):
-            st.success("حُفظت طريقتك لهذه المادة وهذا المستوى.")
-        if saved:
-            st.caption("طريقة محفوظة لهذه المادة وهذا المستوى. الفرض التالي يُبنى عليها.")
-        _past_open = bool(st.session_state.get("_shots_exam_past"))
-        with st.expander("إن شئت، أبني على فروضك السابقة", expanded=_past_open):
-            st.caption("اختياري. فرضان من نفس المادة والمستوى يكفيان. ارفع ورقة فارغة بلا أسماء تلاميذ. نستخرج طريقتك فقط، ولا ننسخ أسئلة الفرض القديم.")
-            st.caption("اضغط «صوّر الصفحة» وضع الورقة داخل الإطار.")
-            past_files = capture_sources("exam_past", file_label="📁 أو اختر صورة أو PDF أو Word")
-            if st.button("افهم طريقتي", key="exam_past_go", use_container_width=True):
-                if not past_files:
-                    st.warning("ارفع فرضاً واحداً على الأقل، أو تابع بهيكل المادة.")
-                else:
-                    with st.spinner("أقرأ طريقة فروضك..."):
-                        try:
-                            res = extract_style(
-                                [f.getvalue() for f in past_files if is_image_name(f.name)],
-                                "امتحان سابق. استخرج الطريقة فقط: ترتيب الأجزاء، أنواع الأسئلة، توزيع النقاط، والصياغة. لا تنسخ الأسئلة",
-                                [t for t in (doc_to_text(f.name, f.getvalue()) for f in past_files if not is_image_name(f.name)) if t],
-                            )
-                            st.session_state.exam_method_draft = res
-                            st.session_state.exam_method_edit = res
-                            st.session_state.exam_method_edit_after = res
-                            st.session_state._shots_exam_past = []
-                        except Exception as e:
-                            log.exception("exam style")
-                            st.error(friendly_error(e))
-            if st.session_state.get("exam_method_draft") and not st.session_state.get("draft_exam"):
-                if "exam_method_edit" not in st.session_state:
-                    st.session_state.exam_method_edit = st.session_state.exam_method_draft
-                st.text_area("هكذا فهمت طريقتك. عدّلها إن شئت، ثم اعتمدها.", key="exam_method_edit", height=140)
-                if st.button("اعتمد هذه الطريقة", type="primary", key="exam_method_save", use_container_width=True):
-                    save_exam_method(st.session_state.get("exam_method_edit"))
-                    st.session_state.pop("exam_method_draft", None)
-                    st.session_state.pop("exam_method_edit", None)
-                    st.session_state._exam_method_saved = True
-                    st.rerun()
-
-    def _exam_form(rebuild=False):
-        with st.container(border=True):
-            st.markdown("#### بيانات الفرض")
-            st.caption("المستوى والدروس والنوع والمدة والمجموع تكفي. الكتاب اختياري، والكتابة اليدوية تبقى متاحة.")
-            if st.session_state.get("exam_grade") not in GRADES_SECONDARY:
-                st.session_state.exam_grade = prof("grade") if prof("grade") in GRADES_SECONDARY else GRADES_SECONDARY[0]
-            g1, g2 = st.columns(2)
-            exam_grade = g1.selectbox("مستوى هذا الفرض", GRADES_SECONDARY, key="exam_grade", on_change=pick_exam_grade)
-            exam_section = SECTION_NONE
-            if exam_grade not in NO_SECTION_GRADES:
-                if st.session_state.get("exam_section") not in SECTIONS:
-                    st.session_state.exam_section = st.session_state.get("prep_section") if st.session_state.get("prep_section") in SECTIONS else (prof("section") if prof("section") in SECTIONS else SECTION_NONE)
-                exam_section = g2.selectbox("شعبة هذا الفرض", SECTIONS, key="exam_section")
-            ex_type = st.selectbox("نوع الفرض", ["فرض مراقبة عدد 1", "فرض مراقبة عدد 2", "فرض تأليفي عدد 1", "فرض تأليفي عدد 2",
-                                                  "فرض تأليفي عدد 3", "فرض منزلي", "اختبار"], key="ex_type")
-            d1, d2, d3 = st.columns(3)
-            if st.session_state.get("ex_duration") not in ("ساعة واحدة", "ساعتان", "3 ساعات", "4 ساعات"):
-                st.session_state.ex_duration = "ساعتان"
-            ex_duration = d1.selectbox("المدة", ["ساعة واحدة", "ساعتان", "3 ساعات", "4 ساعات"], key="ex_duration")
-            ex_total = d2.number_input("المجموع", min_value=1.0, max_value=100.0, value=20.0, step=1.0, key="ex_total")
-            ex_date = d3.date_input("التاريخ", datetime.now(), key="ex_date").strftime("%d/%m/%Y")
-            ex_custom = st.text_input("عنوان مخصص (اختياري)", key="ex_custom")
-            hints = usable_hints(lesson_hints(prof("subject"), exam_grade, exam_section))
-            lesson_choices = []
-            if not subject_taught(prof("subject"), exam_grade, exam_section):
-                st.caption("هذه المادة لا تُدرَّس في هذا المستوى. اختر مادة أخرى.")
-            elif hints:
-                for axis, lessons in hints.items():
-                    for lesson in lessons:
-                        lesson_choices.append(f"{axis} — {lesson}")
-                st.caption("اختر دروس الفرض من البرنامج. يمكنك إضافة موضوع بيدك.")
-            pick_key = f"exam_lessons|{prof('subject')}|{exam_grade}|{exam_section}"
-            if st.session_state.get(pick_key):
-                st.session_state[pick_key] = [x for x in st.session_state[pick_key] if x in lesson_choices]
-            picked = st.multiselect("دروس الفرض", lesson_choices, key=pick_key) if lesson_choices else []
-            extra = st.text_input("موضوع أو درس آخر (اختياري)", key="exam_extra", placeholder="اكتبه إن لم تجده في القائمة")
-            exam_source = st.radio("مصدر الأسئلة", ["أعتمد على الدروس المختارة", "أرفع صفحات من الكتاب أو صورة"],
-                                   horizontal=True, key="exam_source")
-            exam_files = []
-            if exam_source.startswith("أرفع"):
-                st.caption("اضغط «صوّر الصفحة» وضع الورقة داخل الإطار.")
-                exam_files = capture_sources("prep_exam", file_label="📁 أو اختر صورة أو PDF أو أي ملف")
-            _exam_method_box()
-            st.caption(f"لغة هذا الفرض: {paper_language_for(exam_grade)}. تتبع المادة والمستوى، ويمكنك تغييرها من القائمة الجانبية.")
-            _go = "أعد بناء الفرض" if rebuild else "ابنِ الفرض"
-            if st.button(_go, type="secondary" if rebuild else "primary", key="exam_go", use_container_width=True):
-                topics = [p.split(" — ", 1)[-1] for p in picked]
-                if extra.strip():
-                    topics.append(extra.strip())
-                if not prof("subject").strip():
-                    st.warning("اختر المادة من صفحة الجذاذة أولاً.")
-                elif not topics and not exam_files:
-                    st.warning("اختر درساً واحداً على الأقل، أو اكتبه، أو ارفع صفحة.")
-                elif exam_source.startswith("أرفع") and not exam_files:
-                    st.warning("ارفع صفحة واحدة على الأقل، أو اختر الاعتماد على الدروس.")
-                else:
-                    st.session_state._apply_exam_grade = True
-                    _level = exam_grade if exam_grade in NO_SECTION_GRADES or exam_section in ("", SECTION_NONE) else f"{exam_grade} {exam_section}"
-                    title = ex_custom.strip() or ex_type
-                    bits = [
-                        f"ابنِ {title} كاملاً مع سلّم إصلاح كل سؤال.",
-                        f"المستوى: {_level}.",
-                        f"المدة: {ex_duration}.",
-                        f"المجموع: {float(ex_total):g}.",
-                        f"التاريخ: {ex_date}.",
-                    ]
-                    if topics:
-                        bits.append("المواضيع: " + "؛ ".join(topics) + ".")
-                    bits.append("اتبع طريقة الأستاذ إن وُجدت، وإلا هيكل المادة. ورقة التلميذ بلا أجوبة.")
-                    st.session_state["force_turn_exam"] = (" ".join(bits), exam_files)
-                    st.session_state["_shots_prep_exam"] = []
-                    st.session_state.pop("_exam_resumed_title", None)
-                    st.rerun()
-
-    exam_title = (st.session_state.get("ex_custom") or "").strip() or st.session_state.get("ex_type") or "فرض مراقبة عدد 1"
-    exam_duration = st.session_state.get("ex_duration") or "ساعتان"
-    exam_total_now = float(st.session_state.get("ex_total") or 20)
-    exam_date = st.session_state.get("ex_date")
-    if hasattr(exam_date, "strftime"):
-        exam_date = exam_date.strftime("%d/%m/%Y")
-    exam_date = exam_date or datetime.now().strftime("%d/%m/%Y")
-    meta = doc_meta() | {"exam_title": exam_title, "duration": exam_duration, "date": exam_date, "total": exam_total_now}
-
-    if _has_exam:
-        st.markdown(
-            """<div class="ready-strip">
-            <strong>الفرض جاهز للمراجعة.</strong>
-            <span> ورقة التلميذ وورقة الإصلاح خرجتا معاً. بقي التعديل والاعتماد، ثم التحميل.</span>
-            </div>""",
-            unsafe_allow_html=True,
-        )
-        exam_attach = st.checkbox("إرفاق صور الصفحات كملحق", key="exam_attach")
-        color_picker_ui("exam")
-        preview_exam(LANG, meta, exam_total_now, exam_attach)
-        _saved_now = ""
-        _methods_now = prof("exam_methods")
-        if isinstance(_methods_now, dict):
-            _saved_now = str(_methods_now.get(exam_method_key()) or "").strip()
-        if _saved_now:
-            st.caption("طريقة محفوظة لهذه المادة وهذا المستوى. الفرض التالي يُبنى عليها.")
-        if st.session_state.pop("_exam_method_saved", False):
-            st.success("حُفظت طريقتك لهذه المادة وهذا المستوى.")
-        if st.button("احفظ طريقة هذا الفرض", key="exam_keep_method", use_container_width=True):
-            summary = summarize_exam_method(st.session_state.draft_exam)
-            st.session_state.exam_method_draft = summary
-            st.session_state.exam_method_edit_after = summary
-            st.rerun()
-        if st.session_state.get("exam_method_draft") and _has_exam:
-            if "exam_method_edit_after" not in st.session_state:
-                st.session_state.exam_method_edit_after = st.session_state.exam_method_draft
-            st.text_area("هذه طريقة هذا الفرض. عدّلها ثم اعتمدها للمستويات القادمة.", key="exam_method_edit_after", height=140)
-            if st.button("اعتمد هذه الطريقة", type="primary", key="exam_method_save_after", use_container_width=True):
-                save_exam_method(st.session_state.get("exam_method_edit_after"))
-                st.session_state.pop("exam_method_draft", None)
-                st.session_state.pop("exam_method_edit_after", None)
-                st.session_state._exam_method_saved = True
-                st.rerun()
-        n1, n2 = st.columns(2)
-        if n1.button("حضّر فرضاً جديداً", type="primary", use_container_width=True, key="next_exam"):
-            reset_chat("exam")
-            st.session_state._exam_resume_done = True
-            st.session_state.pop("_exam_resumed_title", None)
-            st.rerun()
-        n2.caption("تبقى المادة والمستوى. الفرض السابق يبقى في محفوظاتك.")
-        _exam_edit_open = bool(st.session_state.get("_shots_chat_exam"))
-        with st.expander("عدّل بالكلام", expanded=_exam_edit_open):
-            st.caption("اكتب التعديل كما تقوله لزميل: غيّر سؤالاً، عدّل النقاط، شدّد السلّم.")
-            workshop("exam", "اطلب تعديلاً على الفرض أو سلّمه...",
-                     lambda: exam_system(exam_title, exam_total_now), ExamTurn, min(prof("creativity"), 0.5), handle_forced=False)
-        with st.expander("غيّر الفرض أو أعد البناء", expanded=bool(st.session_state.get("_shots_prep_exam")) or bool(st.session_state.get("_shots_exam_past"))):
-            _exam_form(rebuild=True)
-    else:
-        _exam_form(rebuild=False)
-        preview_exam(LANG, meta, exam_total_now, False)
-    _forced_exam = st.session_state.pop("force_turn_exam", None)
-    if _forced_exam:
-        run_turn("exam", _forced_exam[0], _forced_exam[1],
-                 lambda: exam_system(exam_title, exam_total_now), ExamTurn, min(prof("creativity"), 0.5), bill=True)
-
-# ---------- المصحح ----------
-with tab_grader:
-    if user["email"] and not st.session_state.get("grades_loaded"):
-        st.session_state.grades_loaded = True
-        try:
-            _gs = load_grade_set(user["email"])
-        except Exception:
-            _gs = None
-        if _gs and "grades" not in st.session_state:
-            st.session_state.grades = _gs.get("grades")
-            st.session_state.roster = _gs.get("roster") or []
-            st.session_state.class_name = _gs.get("class_name", "")
-            st.session_state.class_size = int(_gs.get("class_size", 0) or 0)
-            st.session_state.absent_n = int(_gs.get("absent", 0) or 0)
-    st.subheader("تصحيح أوراق التلاميذ")
-    st.caption("صوّر الورقة، راجع العلامة، ثم اعتمدها.")
-    _top = st.container()
-
-    def parse_roster(text, file):
-        names = []
-        if file is not None:
-            try:
-                dfr = pd.read_csv(file) if file.name.lower().endswith(".csv") else pd.read_excel(file)
-                col = next((c for c in dfr.columns if any(k in str(c).lower() for k in ("اسم", "name", "nom"))), dfr.columns[0])
-                names += [str(x).strip() for x in dfr[col].dropna()]
-            except Exception:
-                st.error("تعذرت قراءة الملف. استعمل Excel أو CSV يحوي عمود الأسماء.")
-        names += [x.strip() for x in (text or "").splitlines() if x.strip()]
-        seen, out = set(), []
-        for n in names:
-            if n not in seen:
-                seen.add(n); out.append(n)
-        return out
-
-
-
-    # ===== الامتحان والبارم =====
-    _opts = {"— امتحان لم أنشئه هنا —": None}
-    if st.session_state.get("draft_exam"):
-        _opts["الامتحان المفتوح الآن"] = ("current", None)
-    try:
-        for c_id, c_title, c_time, c_type in get_all_chats(user["owner"])[:20]:
-            if c_type != "lesson":
-                _opts[f"{c_title} — {c_time}"] = ("saved", c_id)
-    except Exception:
-        pass
-    _labels = list(_opts)
-    _default = 1 if len(_labels) > 1 and _labels[1] == "الامتحان المفتوح الآن" else 0
-    _pick = st.selectbox("📝 الامتحان", _labels, index=_default, key="grade_exam_pick")
-    draft, _sel = None, _opts.get(_pick)
-    if _sel:
-        draft = st.session_state.get("draft_exam") if _sel[0] == "current" else load_draft(_sel[1])
-    use_key = bool(draft)
-    exam_text, barem = "", ""
-    exam_files = []
-    barem_files = []
-    _barem_token = str(_pick)
-    if draft:
-        barem = draft_barem_text(draft)
-        _barem_token = f"{_pick}|{exam_total(draft):g}|{len(all_questions(draft))}"
-    else:
-        kept_exam = st.session_state.get("_grade_exam_files")
-        kept_barem = st.session_state.get("_grade_barem_files")
-        if kept_exam:
-            exam_files = [UpFile(name, data) for name, data in kept_exam]
-        else:
-            exam_files = [UpFile(name, data) for _, name, data in (st.session_state.get("_shots_exam_src") or [])]
-        if kept_barem:
-            barem_files = [UpFile(name, data) for name, data in kept_barem]
-        else:
-            barem_files = [UpFile(name, data) for _, name, data in (st.session_state.get("_shots_barem_src") or [])]
-        _ek = (tuple((f.name, getattr(f, "size", 0)) for f in (exam_files or [])),
-               tuple((f.name, getattr(f, "size", 0)) for f in (barem_files or [])))
-        _ec = st.session_state.get("_exam_cache")
-        if _ec and _ec[0] == _ek:
-            exam_text, _bf_text = _ec[1], _ec[2]
-        else:
-            exam_text, _bf_text = "", ""
-        _typed_barem = str(st.session_state.get("barem_text") or st.session_state.get("_grade_barem_text") or "").strip()
-        if _typed_barem:
-            st.session_state["_grade_barem_text"] = _typed_barem
-        barem = (_typed_barem + "\n" + _bf_text).strip()
-        _barem_token = f"{_pick}|{hashlib.sha1(barem.encode('utf-8', 'ignore')).hexdigest()[:12]}|{len(exam_files or [])}"
-    _barem_ready = st.session_state.get("_barem_ok") == _barem_token and bool(barem) and (bool(draft) or bool(exam_files))
-    _saved_method = saved_grading_method()
-    _method_ready = bool(_saved_method) and not st.session_state.get("_calib_update")
-    _step = 1 if not _barem_ready else (2 if not _method_ready else 3)
-    if st.session_state.get("_grade_unlocked") != _step:
-        st.session_state.grade_view = _step
-        st.session_state._grade_unlocked = _step
-    _view = int(st.session_state.get("grade_view") or _step)
-    if _view not in (1, 2, 3):
-        _view = _step
-        st.session_state.grade_view = _view
-    _scope = " · ".join(x for x in (prof("subject") or "المادة", grade_label()) if x)
-    st.markdown(f'<div class="grade-scope">{_scope}</div>', unsafe_allow_html=True)
-    st.caption("طريقة التصحيح تُحفظ لهذه المادة وهذا المستوى" + (" وهذه الشعبة." if prof("grade") not in NO_SECTION_GRADES and prof("section") not in ("", SECTION_NONE) else "."))
-    st.caption("اضغط أي خانة فتتغير الصفحة. إن نقص شيء، يظهر لك في الخانة نفسها.")
-    gs1, gs2, gs3 = st.columns(3)
-    if gs1.button("1  السلّم", key="grade_step_1", use_container_width=True, type="primary" if _view == 1 else "secondary"):
-        st.session_state.grade_view = 1
-        st.session_state.pop("_grade_lock_msg", None)
-        st.rerun()
-    if gs2.button("2  طريقتك", key="grade_step_2", use_container_width=True, type="primary" if _view == 2 else "secondary"):
-        st.session_state.grade_view = 2
-        st.session_state.pop("_grade_lock_msg", None)
-        st.rerun()
-    if gs3.button("3  أوراق القسم", key="grade_step_3", use_container_width=True, type="primary" if _view == 3 else "secondary"):
-        st.session_state.grade_view = 3
-        st.session_state.pop("_grade_lock_msg", None)
-        st.rerun()
     st.html(
         """<script>
         (function () {
-          function keepStepRow() {
-            const phone = Math.min(window.innerWidth || 9999, (window.visualViewport && window.visualViewport.width) || 9999) <= 768;
-            const blocks = document.querySelectorAll('[data-testid="stHorizontalBlock"]');
-            blocks.forEach(function (block) {
-              const labels = Array.from(block.querySelectorAll("button")).map(function (btn) {
-                return (btn.innerText || "").replace(/\\s+/g, " ").trim();
-              });
-              const hit = labels.some(function (t) { return t.indexOf("السلّم") !== -1; })
-                && labels.some(function (t) { return t.indexOf("طريقتك") !== -1; });
-              if (!hit) return;
-              block.style.setProperty("display", "flex", "important");
-              block.style.setProperty("flex-wrap", phone ? "wrap" : "nowrap", "important");
-              block.style.setProperty("gap", "8px", "important");
-              Array.from(block.children).forEach(function (col) {
-                col.style.setProperty("min-width", phone ? "100%" : "0", "important");
-                col.style.setProperty("flex", phone ? "1 1 100%" : "1 1 0", "important");
-                col.style.setProperty("width", phone ? "100%" : "auto", "important");
-              });
-              block.querySelectorAll("button").forEach(function (btn) {
-                btn.style.setProperty("min-height", "56px", "important");
-                btn.style.setProperty("font-weight", "700", "important");
-                btn.style.setProperty("opacity", "1", "important");
-                btn.style.pointerEvents = "auto";
-              });
-            });
+          function phoneWidth() {
+            const view = window.visualViewport && window.visualViewport.width;
+            return Math.min(window.innerWidth || 9999, view || 9999);
           }
-          keepStepRow();
-          if (!window.__gradeStepRowWatch) {
-            window.__gradeStepRowWatch = new MutationObserver(keepStepRow);
-            window.__gradeStepRowWatch.observe(document.body, { childList: true, subtree: true });
+          function isPhone() { return phoneWidth() <= 768; }
+          function sideOpen(side) {
+            if (!side) return false;
+            const box = side.getBoundingClientRect();
+            if (side.getAttribute("aria-expanded") === "false") return false;
+            if (side.getAttribute("data-collapsed") === "true") return false;
+            return box.width > 40 && box.left > -20;
           }
+          function closeMenu() {
+            const side = document.querySelector('[data-testid="stSidebar"]');
+            if (!sideOpen(side)) return true;
+            const btn = document.querySelector('[data-testid="stSidebarCollapseButton"] button')
+              || document.querySelector('button[aria-label="Collapse sidebar"]')
+              || Array.from(side.querySelectorAll("button")).find(function (b) {
+                return (b.innerText || "").indexOf("keyboard_double_arrow_left") !== -1;
+              });
+            if (btn) btn.click();
+            return false;
+          }
+          document.addEventListener("click", function (ev) {
+            if (!isPhone()) return;
+            const t = ev.target;
+            const openBtn = t && t.closest && (
+              t.closest('[data-testid="stExpandSidebarButton"]')
+              || t.closest('[data-testid="collapsedControl"]')
+              || t.closest('[data-testid="stSidebarCollapsedControl"]')
+            );
+            if (openBtn) sessionStorage.setItem("desk_phone_menu", "1");
+          }, true);
+          setInterval(function () {
+            if (!isPhone()) return;
+            if (sessionStorage.getItem("desk_phone_menu") === "1") return;
+            closeMenu();
+          }, 400);
         })();
         </script>""",
         unsafe_allow_javascript=True,
     )
 
-    if _view == 1:
-        if draft:
-            with st.container(border=True):
-                st.markdown("**سلّم الإصلاح**")
-                st.caption("راجع الأسئلة والنقاط. عناصر الإجابة داخل كل سؤال. إن أردت تعديل السلّم، عدّل الفرض من تبويب فروضي.")
-                if st.button("اعتمد هذا السلّم", type="primary", key="barem_ok_draft", use_container_width=True):
-                    st.session_state["_barem_ok"] = _barem_token
-                    st.session_state.grade_view = 3 if saved_grading_method() else 2
-                    st.session_state.pop("_grade_lock_msg", None)
-                    st.rerun()
-                for i, (_, q) in enumerate(all_questions(draft), 1):
-                    st.markdown(f"**{i}.** {q['text']}  \n`{float(q['points']):g} ن`")
-                    with st.expander("عناصر الإجابة"):
-                        st.write(q.get("answer") or "—")
+    if "user" not in st.session_state:
+        _tok = st.query_params.get("s", "")
+        _row = session_get(_tok) if _tok else None
+        if _row:
+            st.session_state.user = {"owner": _row[0], "email": _row[1] or None, "display": _row[2] or "الأستاذ(ة)"}
+            st.session_state["_tok"] = _tok
+            st.session_state["_restore"] = (_row[3], _row[4])
+            st.rerun()
+
+    if "user" not in st.session_state:
+        st.markdown(
+            """<div class="hero-card" style="background:#1a2744;color:#f6f1e8;border-radius:20px;padding:28px 26px 22px;margin-bottom:18px">
+            <div style="color:#c4a35a;font-weight:700;font-size:13px">من السابعة أساسي إلى البكالوريا · كل الاختصاصات</div>
+            <h1 style="color:#ffffff !important;margin:8px 0 6px;font-size:34px">مكتبك البيداغوجي</h1>
+            <p style="margin:0;font-size:18px;line-height:1.7;color:#f6f1e8 !important">حضّر حصتك. القرار يبقى لك.</p>
+            </div>
+            <div class="land-cards">
+            <div class="land-card"><strong>الجذاذة</strong><p>المستوى والدرس من البرنامج. المسودة تخرج جاهزة، واسمك على الورقة.</p></div>
+            <div class="land-card"><strong>عرض الدرس</strong><p>من الجذاذة يخرج عرض قصير للتلاميذ. تعدّله قبل أن تراه القسم.</p></div>
+            <div class="land-card"><strong>الفرض وسلّمه</strong><p>الأجزاء والنقاط التي تحددها، ومعها عناصر الإجابة نقطة بنقطة.</p></div>
+            <div class="land-card"><strong>تصحيح الأوراق</strong><p>تصوّر الورقة بكاميرا الهاتف، وتراجع العلامة قبل اعتمادها.</p></div>
+            </div>""",
+            unsafe_allow_html=True,
+        )
+        if st.button("ادخل إلى مكتبك", type="primary", use_container_width=True):
+            st.session_state.user = {"email": None, "owner": "guest:" + str(uuid.uuid4()), "display": "الأستاذ(ة)"}
+            st.session_state["_tok"] = session_create(st.session_state.user)
+            st.query_params["s"] = st.session_state["_tok"]
+            st.rerun()
+        st.caption("بالدخول أنت توافق على سياسة الخصوصية، وتبقى مسؤولاً عن استعمال أسماء تلاميذك وفق ضوابط مؤسستك.")
+        st.markdown('<div class="land-mail"><strong>بريدك يحفظ مكتبك. نرسل رمزاً قصيراً، بلا كلمة سر.</strong></div>', unsafe_allow_html=True)
+        email_box("landing")
+        with st.expander("🔒 سياسة الخصوصية والاستعمال"):
+            st.markdown(PRIVACY_TEXT)
+        st.stop()
+
+    user = st.session_state.user
+    handle_payment_return()
+    init_profile_state()
+    apply_pending_identity()
+    if not isinstance(st.session_state.get("pf_exam_methods"), dict):
+        st.session_state.pf_exam_methods = {}
+    if not isinstance(st.session_state.get("pf_grading_methods"), dict):
+        st.session_state.pf_grading_methods = {}
+    if "pf_identity_ok" not in st.session_state:
+        st.session_state.pf_identity_ok = bool(str(st.session_state.get("pf_name") or "").strip()
+                                               and str(st.session_state.get("pf_school") or "").strip()
+                                               and str(st.session_state.get("pf_school") or "").strip() != PROFILE_DEFAULTS["school"])
+    if not st.session_state.get("_desk_restored"):
+        st.session_state._desk_restored = True
+        _desk = session_load_desk(st.session_state.get("_tok") or "")
+        _photos_old = False
+        if _desk.get("subject"):
+            st.session_state.pf_subject = _desk["subject"]
+            if _desk["subject"] in SUBJECT_CHOICES:
+                st.session_state.subj_pick = _desk["subject"]
+        if _desk.get("grade") in GRADES_SECONDARY:
+            st.session_state.pf_grade = _desk["grade"]
+        if isinstance(_desk.get("grades"), list) and _desk["grades"]:
+            st.session_state.pf_grades = [g for g in _desk["grades"] if g in GRADES_SECONDARY] or st.session_state.pf_grades
+        if _desk.get("section") in SECTIONS:
+            st.session_state.pf_section = _desk["section"]
+        if _desk.get("language") in ("العربية", "الفرنسية", "الإنجليزية"):
+            st.session_state.pf_language = _desk["language"]
+            if _desk.get("language_locked"):
+                st.session_state.pf_language_locked = True
+            elif _desk["language"] != suggested_language(st.session_state.get("pf_subject", ""), st.session_state.get("pf_grade")):
+                st.session_state.pf_language = suggested_language(st.session_state.get("pf_subject", ""), st.session_state.get("pf_grade"))
+                st.session_state.pf_language_locked = False
+        if str(_desk.get("name") or "").strip():
+            st.session_state.pf_name = str(_desk["name"]).strip()
+        if str(_desk.get("school") or "").strip():
+            st.session_state.pf_school = str(_desk["school"]).strip()
+        if _desk.get("identity_ok"):
+            st.session_state.pf_identity_ok = True
+        if _desk.get("prep_grade") in GRADES_SECONDARY:
+            st.session_state.prep_grade = _desk["prep_grade"]
+        if _desk.get("prep_duration") in ("55 دقيقة", "ساعة", "ساعتان"):
+            st.session_state.prep_duration = _desk["prep_duration"]
+        if _desk.get("prep_section") in SECTIONS:
+            st.session_state.prep_section = _desk["prep_section"]
+        _sig = f"{st.session_state.get('pf_subject', '')}|{st.session_state.get('prep_grade') or st.session_state.get('pf_grade')}|{st.session_state.get('prep_section') or SECTION_NONE}"
+        if _desk.get("axis"):
+            st.session_state[f"prep_axis_pick|{_sig}"] = _desk["axis"]
+        if _desk.get("axis") and _desk.get("lesson"):
+            st.session_state[f"prep_lesson_pick|{_sig}|{_desk['axis']}"] = _desk["lesson"]
+        if isinstance(_desk.get("lesson_progress"), dict):
+            st.session_state.lesson_progress = {
+                str(k): v for k, v in _desk["lesson_progress"].items() if isinstance(v, dict)
+            }
+        if isinstance(_desk.get("lesson_built"), dict) and _desk["lesson_built"].get("lesson"):
+            st.session_state._lesson_built = dict(_desk["lesson_built"])
+        if _desk.get("exam_grade") in GRADES_SECONDARY:
+            st.session_state.exam_grade = _desk["exam_grade"]
+        if _desk.get("exam_section") in SECTIONS:
+            st.session_state.exam_section = _desk["exam_section"]
+        if _desk.get("exam_type") in ("فرض مراقبة عدد 1", "فرض مراقبة عدد 2", "فرض تأليفي عدد 1", "فرض تأليفي عدد 2",
+                                      "فرض تأليفي عدد 3", "فرض منزلي", "اختبار"):
+            st.session_state.ex_type = _desk["exam_type"]
+        if _desk.get("exam_duration") in ("ساعة واحدة", "ساعتان", "3 ساعات", "4 ساعات"):
+            st.session_state.ex_duration = _desk["exam_duration"]
+        if isinstance(_desk.get("exam_total"), (int, float)) and 1 <= float(_desk["exam_total"]) <= 100:
+            st.session_state.ex_total = float(_desk["exam_total"])
+        if isinstance(_desk.get("grading_methods"), dict):
+            st.session_state.pf_grading_methods = dict(_desk["grading_methods"])
+        if _desk.get("grade_view") in (1, 2, 3):
+            st.session_state.grade_view = int(_desk["grade_view"])
+        if _desk.get("grade_unlocked") in (1, 2, 3):
+            st.session_state._grade_unlocked = int(_desk["grade_unlocked"])
+        if _desk.get("barem_ok"):
+            st.session_state._barem_ok = _desk["barem_ok"]
+        if str(_desk.get("barem_text") or "").strip():
+            st.session_state._grade_barem_text = str(_desk["barem_text"])
+            st.session_state.barem_text = str(_desk["barem_text"])
+        if _desk.get("grade_exam_pick"):
+            st.session_state.grade_exam_pick = _desk["grade_exam_pick"]
+        _exam_kept = _unpack_named_files(_desk.get("exam_files"))
+        _barem_kept = _unpack_named_files(_desk.get("barem_files"))
+        if _exam_kept:
+            st.session_state._grade_exam_files = _exam_kept
+        if _barem_kept:
+            st.session_state._grade_barem_files = _barem_kept
+        for _shot_name, _shot_bag in (_desk.get("shots") or {}).items():
+            _restored_shots = _unpack_shot_bag(_shot_bag)
+            if _restored_shots:
+                st.session_state[f"_shots_{_shot_name}"] = _restored_shots
+        _photos_old = _photos_expired(_desk.get("photo_saved_at"))
+        if _photos_old:
+            st.session_state._photos_expired_notice = True
+            st.session_state.pop("photo_saved_at", None)
         else:
-            with st.container(border=True):
-                st.markdown("**امتحان لم يُنشأ هنا**")
-                st.caption("صوّر ورقة الامتحان، ثم سلّم الإصلاح. بلا سلّم لا يبدأ التصحيح.")
-                st.markdown("**ورقة الامتحان**")
-                exam_files = capture_sources("exam_src", file_label="المعرض — أي صورة أو ملف من الهاتف")
-                st.markdown("**سلّم الإصلاح**")
-                barem_files = capture_sources("barem_src", file_label="المعرض — أي صورة أو ملف من الهاتف")
-                _new_exam = [(f.name, f.getvalue()) for f in (exam_files or [])]
-                _new_barem_files = [(f.name, f.getvalue()) for f in (barem_files or [])]
-                if _new_exam:
-                    st.session_state["_grade_exam_files"] = _new_exam
-                elif st.session_state.get("_grade_exam_files"):
-                    exam_files = [UpFile(name, data) for name, data in st.session_state["_grade_exam_files"]]
-                if _new_barem_files:
-                    st.session_state["_grade_barem_files"] = _new_barem_files
-                elif st.session_state.get("_grade_barem_files"):
-                    barem_files = [UpFile(name, data) for name, data in st.session_state["_grade_barem_files"]]
-                _exam_gone = st.session_state.get("_shot_dismiss_exam_src") or set()
-                _barem_gone = st.session_state.get("_shot_dismiss_barem_src") or set()
-                exam_files = [f for f in (exam_files or []) if _digest(f.getvalue()) not in _exam_gone]
-                barem_files = [f for f in (barem_files or []) if _digest(f.getvalue()) not in _barem_gone]
-                st.session_state["_grade_exam_files"] = [(f.name, f.getvalue()) for f in exam_files]
-                st.session_state["_grade_barem_files"] = [(f.name, f.getvalue()) for f in barem_files]
-                if "barem_text" not in st.session_state and st.session_state.get("_grade_barem_text"):
-                    st.session_state.barem_text = st.session_state.get("_grade_barem_text")
-                barem_text = st.text_area("أو اكتب السلّم هنا إن كان قصيراً", key="barem_text", height=90,
-                                          placeholder="س1 (4 ن): التعريف (1) — المثال (1) — الربط (2)")
-                if str(barem_text or "").strip():
-                    st.session_state["_grade_barem_text"] = str(barem_text).strip()
-                _ek = (tuple((f.name, getattr(f, "size", 0)) for f in (exam_files or [])),
-                       tuple((f.name, getattr(f, "size", 0)) for f in (barem_files or [])))
-                _ec = st.session_state.get("_exam_cache")
-                if _ec and _ec[0] == _ek:
-                    exam_text, _bf_text = _ec[1], _ec[2]
-                else:
-                    exam_text, _bf_text = "", ""
-                    if _ec and _ec[0] != _ek:
-                        st.session_state.pop("_exam_cache", None)
-                if (exam_files or barem_files) and st.button("اقرأ السلّم من الصور", key="read_barem_photos", use_container_width=True):
-                    with st.spinner("أقرأ الصور..."):
-                        try:
-                            exam_text = "\n".join(x for x in (read_any(f.name, f.getvalue()) for f in exam_files) if x).strip()
-                            _bf_text = "\n".join(x for x in (read_any(f.name, f.getvalue()) for f in barem_files) if x).strip()
-                            st.session_state["_exam_cache"] = (_ek, exam_text, _bf_text)
-                        except Exception:
-                            log.exception("exam/barem read")
-                            st.warning("تعذرت قراءة إحدى الصورتين. صوّر صفحة أوضح.")
+            if _desk.get("photo_saved_at"):
+                st.session_state.photo_saved_at = _desk.get("photo_saved_at")
+            _calib_kept = _unpack_page_bag(_desk.get("calib_bag"))
+            if _calib_kept:
+                st.session_state.calib_bag = _calib_kept
+            _grade_kept = _unpack_page_bag(_desk.get("grade_bag"))
+            if _grade_kept:
+                st.session_state.grade_bag = _grade_kept
+        if isinstance(_desk.get("calib_cur"), int):
+            st.session_state.calib_cur = _desk["calib_cur"]
+        if str(_desk.get("class_name") or "").strip():
+            st.session_state.class_name = str(_desk["class_name"])
+        if isinstance(_desk.get("grade_rows"), list) and _desk["grade_rows"] and "grades" not in st.session_state:
+            st.session_state.grades = _desk["grade_rows"]
+        _pending_kept = _unpack_pending(_desk.get("grade_pending"))
+        if (not _photos_old) and _pending_kept and _pending_kept.get("pages"):
+            st.session_state._grade_pending = _pending_kept
+    if st.session_state.pop("_apply_prep_grade", False):
+        _pg = st.session_state.get("prep_grade")
+        if _pg:
+            st.session_state.pf_grade = _pg
+            _taught = st.session_state.get("pf_grades")
+            if not isinstance(_taught, list) or _pg not in _taught:
+                st.session_state.pf_grades = list(_taught or []) + [_pg]
+            apply_suggested_language(_pg)
+    if st.session_state.pop("_apply_exam_grade", False):
+        _eg = st.session_state.get("exam_grade")
+        if _eg:
+            st.session_state.pf_grade = _eg
+            _taught = st.session_state.get("pf_grades")
+            if not isinstance(_taught, list) or _eg not in _taught:
+                st.session_state.pf_grades = list(_taught or []) + [_eg]
+            if _eg not in NO_SECTION_GRADES and st.session_state.get("exam_section") in SECTIONS:
+                st.session_state.pf_section = st.session_state.exam_section
+            apply_suggested_language(_eg)
+    for _k in ("lesson", "exam"):
+        if f"chat_id_{_k}" not in st.session_state:
+            reset_chat(_k)
+    _rs = st.session_state.pop("_restore", None)
+    if _rs:
+        for _k, _cid in zip(("lesson", "exam"), _rs):
+            if _cid:
+                try:
+                    load_chat(_cid, _k)
+                except Exception:
+                    log.exception("restore chat")
+        if _rs[0]:
+            st.session_state._lesson_resume_done = True
+        if _rs[1]:
+            st.session_state._exam_resume_done = True
+    if not st.session_state.get("draft_lesson") and not st.session_state.get("_lesson_resume_done"):
+        st.session_state._lesson_resume_done = True
+        try:
+            for _cid, _title, _time, _typ in get_all_chats(user["owner"]):
+                if _typ == "lesson" and load_draft(_cid):
+                    load_chat(_cid, "lesson")
+                    _draft = st.session_state.get("draft_lesson") or {}
+                    st.session_state._lesson_resumed_title = _draft.get("title") or _title
+                    break
+        except Exception:
+            log.exception("resume lesson")
+    if not st.session_state.get("draft_exam") and not st.session_state.get("_exam_resume_done"):
+        st.session_state._exam_resume_done = True
+        try:
+            for _cid, _title, _time, _typ in get_all_chats(user["owner"]):
+                if _typ == "exam" and load_draft(_cid):
+                    load_chat(_cid, "exam")
+                    _draft = st.session_state.get("draft_exam") or {}
+                    st.session_state._exam_resumed_title = _draft.get("title") or _title
+                    break
+        except Exception:
+            log.exception("resume exam")
+    _tk = st.session_state.get("_tok")
+    if _tk:
+        _cur = (st.session_state.get("chat_id_lesson", ""), st.session_state.get("chat_id_exam", ""))
+        if st.session_state.get("_saved_chats") != _cur:
+            session_save_chats(_tk, *_cur)
+            st.session_state["_saved_chats"] = _cur
+
+    # =====================================================================
+    # القائمة الجانبية: الحساب + السجل
+    # =====================================================================
+    def _end_session():
+        _t = st.session_state.get("_tok")
+        if _t:
+            session_drop(_t)
+        st.session_state.clear()
+        try:
+            st.query_params.clear()
+            st.query_params["out"] = "1"
+        except Exception:
+            pass
+
+
+    with st.sidebar:
+        if user["email"]:
+            st.caption(f"👤 {user['email']}")
+            st.caption("يبقى مكتبك مفتوحاً على هذا الجهاز حتى تضغط خروج.")
+            if st.button("🚪 خروج", use_container_width=True):
+                _end_session()
+                st.rerun()
+        else:
+            st.caption("👤 أنت زائر. ادخل ببريدك ليحفظ مكتبك.")
+            if st.button("📧 دخول ببريدي", use_container_width=True):
+                _end_session()
+                st.rerun()
+        if LIMITS_ENABLED:
+            st.caption(quota_line())
+        if user.get("email"):
+            if st.button("الاشتراك", use_container_width=True):
+                st.session_state["_need_pay"] = True
+                st.rerun()
+
+        _pending_programme = st.session_state.pop("_pending_programme", None)
+        if isinstance(_pending_programme, dict):
+            _focus_lesson_programme(
+                _pending_programme.get("subject"),
+                _pending_programme.get("grade"),
+                _pending_programme.get("section") or SECTION_NONE,
+            )
+        st.divider()
+        st.subheader("📋 بيانات المادة")
+        if prof("subject").strip() and prof("subject") != SUBJECT_CHOICES[0]:
+            st.caption(f"المادة الحالية: {prof('subject')}. غيّرها من صفحة الجذاذة.")
+        with st.expander("مادة أخرى"):
+            st.text_input("اكتب اسم المادة", key="pf_subject", placeholder="مثال: التربية المدنية")
+        st.session_state.pf_cycle = "إعدادي وثانوي"
+        if st.session_state.pf_grade not in GRADES_SECONDARY:
+            st.session_state.pf_grade = GRADES_SECONDARY[0]
+        if not isinstance(st.session_state.get("pf_grades"), list) or not st.session_state.pf_grades:
+            st.session_state.pf_grades = [st.session_state.pf_grade]
+        st.multiselect("المستويات التي أدرّسها", GRADES_SECONDARY, key="pf_grades")
+        taught = st.session_state.pf_grades or [st.session_state.pf_grade]
+        if st.session_state.pf_grade not in taught:
+            st.session_state.pf_grade = taught[0]
+        st.selectbox("مستوى الحصة الحالية", taught, key="pf_grade", on_change=pick_current_grade)
+        if st.session_state.get("_seen_pf_grade") and st.session_state._seen_pf_grade != st.session_state.pf_grade:
+            st.session_state.prep_grade = st.session_state.pf_grade
+            st.session_state.exam_grade = st.session_state.pf_grade
+            follow_paper_language(st.session_state.pf_grade)
+        st.session_state._seen_pf_grade = st.session_state.pf_grade
+        if st.session_state.pf_grade in GRADES_SECONDARY:
+            remember_taught_grade(st.session_state.pf_grade)
+        if st.session_state.pf_grade not in NO_SECTION_GRADES:
+            if st.session_state.pf_section not in SECTIONS:
+                st.session_state.pf_section = SECTION_NONE
+            st.selectbox("الشعبة / الاختصاص", SECTIONS, key="pf_section")
+        apply_suggested_language(st.session_state.get("pf_grade"))
+        st.selectbox("لغة المحتوى", ["العربية", "الفرنسية", "الإنجليزية"], key="pf_language", on_change=lock_language)
+        st.selectbox("تصميم الورقة", list(DOC_DESIGNS), key="pf_doc_design",
+                     help="يسري على الجذاذة والفرض وسلّم الإصلاح وجدول النقط والتقرير.")
+        if st.session_state.get("_tok"):
+            _desk_now = _desk_snapshot()
+            if st.session_state.get("_saved_desk") != _desk_now:
+                session_save_desk(st.session_state["_tok"], _desk_now)
+                st.session_state["_saved_desk"] = _desk_now
+
+        st.divider()
+        st.subheader("📂 محفوظاتي")
+        n1, n2 = st.columns(2)
+        n1.button("➕ جذاذة", on_click=reset_chat, args=("lesson",), use_container_width=True)
+        n2.button("➕ فرض", on_click=reset_chat, args=("exam",), use_container_width=True)
+        for c_id, c_title, c_time, c_type in get_all_chats(user["owner"]):
+            kind = "lesson" if c_type in ("lesson",) else "exam"
+            row = st.columns([6, 1])
+            row[0].button(f"{'📄' if kind == 'lesson' else '📝'} {c_title}", key=f"open_{c_id}", help=c_time,
+                          on_click=load_chat, args=(c_id, kind), use_container_width=True)
+            row[1].button("🗑", key=f"del_{c_id}", help="حذف", on_click=remove_chat, args=(c_id, kind))
+
+        if user["email"]:
+            st.divider()
+            with st.expander("🔒 الخصوصية وبياناتي"):
+                st.markdown(PRIVACY_TEXT)
+                if CONTACT_EMAIL:
+                    st.caption(f"للدعم: {CONTACT_EMAIL}")
+                sure = st.checkbox("أؤكد حذف حسابي وكل محادثاتي نهائياً", key="confirm_delete")
+                if st.button("🗑 احذف بياناتي", disabled=not sure, use_container_width=True):
+                    delete_account_data(user["email"])
+                    _end_session()
                     st.rerun()
-                barem = (str(barem_text or "").strip() + "\n" + _bf_text).strip()
-                _barem_token = f"{_pick}|{hashlib.sha1(barem.encode('utf-8', 'ignore')).hexdigest()[:12]}|{len(exam_files or [])}"
-                if not exam_files:
-                    st.info("صوّر ورقة الامتحان.")
-                elif not barem:
-                    st.info("صوّر سلّم الإصلاح أو اكتبه. بلا سلّم لا يبدأ التصحيح.")
+            if ADMIN_EMAIL and user["email"] == ADMIN_EMAIL:
+                with st.expander("🛠 لوحة المشرف"):
+                    accs, n_chats = admin_stats()
+                    st.write(f"عدد الأساتذة: {len(accs)} — عدد المحادثات: {n_chats}")
+                    st.dataframe(pd.DataFrame(accs, columns=["البريد", "الاستعمال", "التسجيل"]), use_container_width=True)
+                    pending = pending_payments()
+                    st.write(f"طلبات الدفع المعلّقة: {len(pending)}")
+                    for pay_id, email, plan, amount, method, status, created in pending:
+                        st.caption(f"{pay_id} · {email} · {PAY_PLANS.get(plan, {}).get('label', plan)} · {amount} د · {method} · {created}")
+                        if st.button("فعّل هذا الاشتراك", key=f"admin_pay_{pay_id}", use_container_width=True):
+                            if activate_payment(pay_id):
+                                st.success("فُعّل الاشتراك.")
+                                st.rerun()
+                    voices = admin_voices()
+                    st.write(f"أصوات الأساتذة: {len(voices)}")
+                    for voice_id, email, kind, note, named, display_name, created, reply, replied in voices:
+                        who = display_name if named and display_name else "بلا اسم"
+                        st.caption(f"{created} · {email} · {VOICE_LABELS.get(kind, kind)} · {who}")
+                        if note:
+                            st.write(note)
+                        if reply:
+                            st.caption(f"رد سابق: {reply}")
+                        st.text_area("رد المكتب", key=f"admin_voice_reply_{voice_id}", height=70, max_chars=VOICE_NOTE_MAX)
+                        if st.button("أرسل الرد", key=f"admin_voice_send_{voice_id}", use_container_width=True):
+                            if reply_voice(voice_id, st.session_state.get(f"admin_voice_reply_{voice_id}", "")):
+                                st.success("وصل الرد إلى مكتب الأستاذ.")
+                                st.rerun()
+                            else:
+                                st.error("اكتب الرد ثم أرسله.")
+                    _ev = events_summary()
+                    if _ev:
+                        _df = pd.DataFrame(_ev, columns=["أستاذ", "النوع", "نجاح", "رموز", "الوقت", "الخطأ"])
+                        st.write(f"نداءات الذكاء: {len(_df)} — الفاشلة: {int((_df['نجاح'] == 0).sum())} — الرموز: {int(_df['رموز'].sum()):,}")
+                        st.dataframe(_df.groupby("أستاذ").agg(نداءات=("النوع", "count"), رموز=("رموز", "sum")).reset_index(), use_container_width=True)
+                        _bad = _df[_df["نجاح"] == 0].tail(10)
+                        if len(_bad):
+                            st.caption("آخر الأخطاء")
+                            st.dataframe(_bad[["الوقت", "النوع", "الخطأ"]], use_container_width=True)
+
+    # =====================================================================
+    # التبويبات
+    # =====================================================================
+    if LIMITS_ENABLED:
+        st.markdown(f'<div class="desk-note"><strong>حد هذا الشهر.</strong> {quota_line()}</div>', unsafe_allow_html=True)
+    if st.session_state.pop("_pay_ok", False):
+        st.success("تم الدفع. اشتراكك مفعّل، ومكتبك محفوظ.")
+    if st.session_state.pop("_pay_fail", False):
+        st.error("تعذر تأكيد الدفع. أعد المحاولة أو استعمل التحويل.")
+    if user.get("email") and (st.session_state.get("_need_pay") or quota_left("lesson") == 0 or quota_left("exam") == 0 or quota_left("paper") == 0):
+        with st.expander("الاشتراك ومتابعة العمل", expanded=True):
+            subscription_box("desk")
+    st.markdown(
+        '<div class="desk-note">جذاذاتك وفروضك وعلاماتك تبقى ما دام حسابك موجوداً. صور أوراق التلاميذ تُحفظ 14 يوماً ثم تُحذف. أوراقك لا تُستخدم لتدريب عام.</div>',
+        unsafe_allow_html=True,
+    )
+    if st.session_state.pop("_photos_expired_notice", False):
+        st.caption("حُذفت صور أوراق التلاميذ بعد 14 يوماً. العلامات بقيت.")
+    if not prof("subject").strip():
+        st.caption("اختر المادة من صفحة الجذاذة لتظهر المحاور والدروس.")
+
+    if identity_ready():
+        st.caption(f"على الورقة: {prof('name')} · {prof('school')}")
+        with st.expander("عدّل الاسم أو المعهد", expanded=False):
+            _idn = st.text_input("الاسم واللقب", value=prof("name"), key="identity_name_edit")
+            _ids = st.text_input("المعهد أو المدرسة", value=prof("school"), key="identity_school_edit")
+            if st.button("احفظ التعديل", key="identity_edit_save", use_container_width=True):
+                if save_identity(_idn, _ids):
+                    st.rerun()
                 else:
-                    if st.button("اعتمد هذا السلّم", type="primary", key="barem_ok_ext", use_container_width=True):
-                        st.session_state["_grade_barem_text"] = str(barem_text or st.session_state.get("_grade_barem_text") or "").strip()
+                    st.warning("اكتب الاسم واسم المعهد.")
+    else:
+        with st.expander("اسمك ومعهدك على الورقة", expanded=False):
+            st.caption("أول مرة فقط. اكتبهما كما تريد ظهورهما على الجذاذة والفرض، بالعربية أو بالفرنسية. بعد ذلك يظهران وحدهما، ويمكنك تعديلهما.")
+            ic1, ic2 = st.columns(2)
+            _idn = ic1.text_input("الاسم واللقب", key="identity_name")
+            _ids = ic2.text_input("المعهد أو المدرسة", key="identity_school", placeholder="مثال: المعهد الثانوي بقرطاج")
+            if st.button("احفظ الاسم والمعهد", type="primary", key="identity_save", use_container_width=True):
+                if save_identity(_idn, _ids):
+                    st.rerun()
+                else:
+                    st.warning("اكتب الاسم واسم المعهد قبل إخراج الورقة.")
+
+    tab_lesson, tab_exam, tab_grader, tab_profile = st.tabs(["📄 جذاذاتي", "📝 فروضي", "🔍 تصحيح الأوراق", "👤 ملفي"])
+    st.caption("اختر الدرس، راجع المسودة، ثم حمّلها.")
+
+
+    # ---------- ملفي (يُنفَّذ أولاً لتكون القيم محدّثة) ----------
+    def profile_ui():
+        st.subheader("ملفي البيداغوجي")
+        st.caption("املأه مرة واحدة. اسمك ومؤسستك وطريقتك تُطبع على كل جذاذة وفرض من بعد.")
+        c1, c2 = st.columns(2)
+        c1.text_input("الاسم واللقب (يظهر في الوثائق)", key="pf_name")
+        c2.text_input("المؤسسة", key="pf_school")
+        st.caption("المادة والمستوى تختارهما من صفحة الجذاذة. اللغة تتبع المادة والمستوى، ويمكنك تغييرها هنا.")
+        st.slider("درجة الإبداع", 0.1, 1.0, step=0.1, key="pf_creativity", help="0.1 دقيق جداً (رياضيات)، 1.0 إبداعي (تاريخ)")
+        color_picker_ui("profile")
+
+        st.markdown("#### 🧭 طريقتي في العمل")
+        st.caption("اكتب بكلامك كيف تحضّر درسك وكيف تبني امتحانك، أو دع التطبيق يتعلمها من وثائقك السابقة.")
+        pc1, pc2 = st.columns([3, 1])
+        with pc1:
+            preset = st.selectbox("قالب جاهز حسب المجال (اختياري، تعدّله كما تشاء)", [PRESET_NONE] + list(PRESETS), key="preset_pick")
+        with pc2:
+            st.write("")
+            preset_go = st.button("تطبيق القالب", key="preset_go", use_container_width=True)
+        if preset_go and preset != PRESET_NONE:
+            st.session_state["replace_method_lesson"] = PRESETS[preset]["lesson"]
+            st.session_state["replace_method_exam"] = PRESETS[preset]["exam"]
+            st.rerun()
+        for kind, label, ph in (
+            ("lesson", "طريقتي في تحضير الدرس", "مثال: أبدأ بوضعية انطلاق، ثم سند ووثيقة، ثم أنشطة، وأختم بتقييم من 3 أسئلة."),
+            ("exam", "طريقتي في بناء الامتحان", "مثال: جزء للمعرفة (8 ن)، جزء للتطبيق (8 ن)، ووضعية إدماجية (4 ن)."),
+            ("grading", "طريقتي في التصحيح", "مثال: أخصم نصف نقطة على الإملاء، ولا أعطي العلامة كاملة دون تعليل، وأحتسب المنهجية."),
+        ):
+            replace = st.session_state.pop(f"replace_method_{kind}", None)
+            if replace:
+                st.session_state[f"pf_method_{kind}"] = replace
+            pending = st.session_state.pop(f"pending_method_{kind}", None)
+            if pending:
+                cur = st.session_state.get(f"pf_method_{kind}", "").strip()
+                st.session_state[f"pf_method_{kind}"] = (cur + "\n\n" if cur else "") + pending
+            st.text_area(label, key=f"pf_method_{kind}", height=140, placeholder=ph)
+        st.text_area("ملاحظات خاصة (مؤسستي، منهاجي، تفضيلاتي...)", key="pf_notes", height=90)
+
+        with st.expander("قلّد طريقتي: صوّر وثيقة سابقة أو اختر ملفها"):
+            kind_label = st.radio("نوع الوثيقة", ["جذاذة", "امتحان"], horizontal=True, key="mimic_kind")
+            st.caption("اضغط «صوّر الصفحة» وضع الورقة داخل الإطار. تحتها صور وملفات.")
+            imgs = capture_sources("mimic", file_label="📁 أو اختر صورة أو PDF أو أي ملف")
+            if st.button("🔍 حلّل أسلوبي", key="mimic_go"):
+                if not imgs:
+                    st.warning("ارفع ملفاً واحداً على الأقل.")
+                else:
+                    with st.spinner("جاري تحليل أسلوبك..."):
+                        try:
+                            res = extract_style([f.getvalue() for f in imgs if is_image_name(f.name)], kind_label,
+                                                [t for t in (doc_to_text(f.name, f.getvalue()) for f in imgs if not is_image_name(f.name)) if t])
+                            st.session_state["pending_method_" + ("lesson" if kind_label == "جذاذة" else "exam")] = res
+                            st.rerun()
+                        except Exception as e:
+                            log.exception("mimic")
+                            st.error(friendly_error(e))
+            st.caption("يُضاف الوصف إلى خانة «طريقتي» أعلاه لتراجعه وتعدّله قبل الحفظ.")
+
+        if st.button("💾 حفظ ملفي", type="primary", key="save_profile"):
+            if str(st.session_state.get("pf_name") or "").strip() and str(st.session_state.get("pf_school") or "").strip():
+                st.session_state.pf_identity_ok = True
+            if user["email"]:
+                save_profile(user["email"], {k: st.session_state.get(f"pf_{k}", PROFILE_DEFAULTS[k]) for k in PROFILE_DEFAULTS})
+                st.success("تم حفظ ملفك ✅")
+            else:
+                st.info("أنت زائر: التعديلات مطبّقة في هذه الجلسة فقط. ادخل ببريدك لحفظ ملفك.")
+        voice_box()
+
+
+    with tab_profile:
+        profile_ui()
+
+    LANG = prof("language")
+
+    # ---------- الجذاذة ----------
+    MIXED_NEXT_SUBJECTS = {"اللغة العربية", "اللغة الفرنسية", "اللغة الإنجليزية"}
+
+
+    def _next_lesson_step(subject, grade, section, axis, lesson):
+        hints = usable_hints(lesson_hints(subject, grade, section))
+        if not hints:
+            return {"kind": "empty"}
+        axes = list(hints)
+        generic = len(axes) == 1 and axes[0] == "دروس البرنامج"
+        if axis not in hints:
+            if generic:
+                axis = axes[0]
+            else:
+                return {"kind": "manual"}
+        lessons = list(hints.get(axis) or [])
+        if lesson not in lessons:
+            return {"kind": "custom"}
+        if lessons.index(lesson) + 1 < len(lessons):
+            return {"kind": "lesson", "axis": axis, "lesson": lessons[lessons.index(lesson) + 1], "generic": generic}
+        if subject in MIXED_NEXT_SUBJECTS and not generic:
+            return {"kind": "axis_end", "axis": axis, "generic": False}
+        if axes.index(axis) + 1 < len(axes):
+            nxt = axes[axes.index(axis) + 1]
+            first = (hints.get(nxt) or [None])[0]
+            if first:
+                return {"kind": "axis", "axis": nxt, "lesson": first, "generic": False}
+        return {"kind": "end"}
+
+
+    def _remember_lesson_progress(axis, lesson, custom=False):
+        sig = _lesson_sig()
+        bag = dict(st.session_state.get("lesson_progress") or {})
+        bag[sig] = {"axis": str(axis or ""), "lesson": str(lesson or ""), "custom": bool(custom), "sig": sig}
+        st.session_state.lesson_progress = bag
+        st.session_state._lesson_built = dict(bag[sig])
+        st.session_state.pop("_lesson_pending_progress", None)
+
+
+    def _commit_pending_lesson_progress():
+        pending = st.session_state.get("_lesson_pending_progress")
+        if isinstance(pending, dict) and str(pending.get("lesson") or "").strip():
+            _remember_lesson_progress(pending.get("axis"), pending.get("lesson"), custom=pending.get("custom"))
+
+
+    def _sig_parts(sig):
+        parts = str(sig or "").split("|")
+        if len(parts) == 3 and parts[0] and parts[1]:
+            return parts[0], parts[1], parts[2] or SECTION_NONE
+        return None
+
+
+    def _built_lesson_ref():
+        sig = _lesson_sig()
+        draft = st.session_state.get("draft_lesson") or {}
+        saved = draft.get("_programme") if isinstance(draft, dict) and isinstance(draft.get("_programme"), dict) else None
+        if not saved and isinstance(draft, dict) and draft.get("title"):
+            saved = _find_lesson_programme(draft.get("title"), draft.get("field"))
+        if isinstance(saved, dict) and str(saved.get("lesson") or "").strip():
+            section = saved.get("section") or SECTION_NONE
+            if saved.get("grade") in NO_SECTION_GRADES:
+                section = SECTION_NONE
+            return {
+                "axis": saved.get("axis"),
+                "lesson": saved.get("lesson"),
+                "custom": bool(saved.get("custom")),
+                "sig": _lesson_sig(saved.get("subject") or prof("subject"), saved.get("grade"), section),
+            }
+        built = st.session_state.get("_lesson_built")
+        if isinstance(built, dict) and str(built.get("lesson") or "").strip():
+            built_sig = str(built.get("sig") or "")
+            if built_sig == sig:
+                return built
+        last = (st.session_state.get("lesson_progress") or {}).get(sig)
+        if isinstance(last, dict) and str(last.get("lesson") or "").strip():
+            return last
+        title = str(draft.get("title") or "").strip()
+        field = str(draft.get("field") or "").strip()
+        grade = st.session_state.get("prep_grade") or prof("grade")
+        section = st.session_state.get("prep_section") or SECTION_NONE
+        hints = usable_hints(lesson_hints(prof("subject"), grade, section))
+        if title and hints:
+            if field in hints and title in (hints.get(field) or []):
+                return {"axis": field, "lesson": title, "custom": False, "sig": sig}
+            for axis, lessons in hints.items():
+                if title in (lessons or []):
+                    return {"axis": axis, "lesson": title, "custom": False, "sig": sig}
+        axis = st.session_state.get(f"prep_axis_pick|{sig}")
+        lesson = st.session_state.get(f"prep_lesson_pick|{sig}|{axis}") if axis else None
+        if not axis and hints and len(hints) == 1:
+            axis = next(iter(hints))
+            lesson = st.session_state.get(f"prep_lesson_pick|{sig}|{axis}")
+        return {"axis": axis or field, "lesson": lesson or title, "custom": False, "sig": sig}
+
+
+    def _next_lesson_html(step, after_draft=False):
+        kind = (step or {}).get("kind")
+        if kind == "lesson":
+            axis_line = "" if step.get("generic") else f"<p>المحور: {html.escape(step.get('axis') or '')}</p>"
+            tail = "راجعه، ثم اضغط حضّر الحصة التالية. المسودة تُبنى بعد موافقتك." if after_draft else "يمكنك تغييره قبل بناء المسودة."
+            return (
+                '<div class="paper-card"><div class="paper-kicker">الحصة التالية</div>'
+                f"<h3>الدرس التالي: {html.escape(step.get('lesson') or '')}</h3>"
+                f"{axis_line}<p>{tail}</p></div>"
+            )
+        if kind == "axis":
+            tail = "راجعه، ثم اضغط حضّر الحصة التالية. المسودة تُبنى بعد موافقتك." if after_draft else "يمكنك تغييره قبل بناء المسودة."
+            return (
+                '<div class="paper-card"><div class="paper-kicker">الحصة التالية</div>'
+                f"<h3>انتهى هذا المحور. التالي: {html.escape(step.get('axis') or '')}</h3>"
+                f"<p>أول درس فيه: {html.escape(step.get('lesson') or '')}</p>"
+                f"<p>{tail}</p></div>"
+            )
+        if kind == "axis_end":
+            return (
+                '<div class="paper-card"><div class="paper-kicker">الحصة التالية</div>'
+                "<h3>انتهى هذا الباب.</h3>"
+                "<p>اختر الباب التالي أو درساً آخر. القرار يبقى لك.</p></div>"
+            )
+        if kind == "end":
+            return (
+                '<div class="paper-card"><div class="paper-kicker">الحصة التالية</div>'
+                "<h3>هذا آخر درس في قائمة هذا المستوى.</h3>"
+                "<p>اختر درساً آخر، أو اكتبه بنفسك.</p></div>"
+            )
+        if kind == "empty":
+            return (
+                '<div class="paper-card"><div class="paper-kicker">الحصة التالية</div>'
+                "<h3>اكتب الدرس التالي بنفسك.</h3>"
+                "<p>قائمة هذا المستوى وهذه المادة غير محمّلة هنا.</p></div>"
+            )
+        if kind in ("custom", "manual"):
+            return (
+                '<div class="paper-card"><div class="paper-kicker">الحصة التالية</div>'
+                "<h3>اختر الدرس التالي من القائمة، أو اكتبه.</h3>"
+                "<p>هذا العنوان ليس في قائمة البرنامج، لذلك لا يُقترح درس بعده.</p></div>"
+            )
+        return ""
+
+
+    def _apply_next_lesson(step, subject=None, grade=None, section=None):
+        if not step or step.get("kind") not in ("lesson", "axis"):
+            return False
+        subject = subject or prof("subject")
+        grade = grade or st.session_state.get("prep_grade") or prof("grade")
+        section = section or st.session_state.get("prep_section") or SECTION_NONE
+        if grade in NO_SECTION_GRADES:
+            section = SECTION_NONE
+        current_section = st.session_state.get("prep_section") or SECTION_NONE
+        if grade in NO_SECTION_GRADES:
+            current_section = SECTION_NONE
+        if subject != prof("subject") or grade != (st.session_state.get("prep_grade") or prof("grade")) or section != current_section:
+            st.session_state._pending_programme = {"subject": subject, "grade": grade, "section": section}
+        sig = _lesson_sig(subject, grade, section)
+        st.session_state[f"prep_axis_pick|{sig}"] = step["axis"]
+        st.session_state[f"prep_lesson_pick|{sig}|{step['axis']}"] = step["lesson"]
+        return True
+
+
+    def _propose_next_lesson():
+        if st.session_state.get("draft_lesson") or st.session_state.get("_lesson_pending_progress"):
+            return
+        grade = st.session_state.get("prep_grade") or prof("grade")
+        section = st.session_state.get("prep_section") or SECTION_NONE
+        if grade not in NO_SECTION_GRADES and section not in SECTIONS:
+            section = SECTION_NONE
+        sig = _lesson_sig(prof("subject"), grade, section)
+        last = (st.session_state.get("lesson_progress") or {}).get(sig)
+        if not isinstance(last, dict) or not str(last.get("lesson") or "").strip():
+            st.session_state.pop("_lesson_next_hint", None)
+            return
+        step = _next_lesson_step(prof("subject"), grade, section, last.get("axis"), last.get("lesson"))
+        st.session_state._lesson_next_hint = step
+        if step.get("kind") not in ("lesson", "axis"):
+            return
+        axis_now = st.session_state.get(f"prep_axis_pick|{sig}")
+        lesson_now = st.session_state.get(f"prep_lesson_pick|{sig}|{axis_now}") if axis_now else None
+        if not axis_now:
+            hints = usable_hints(lesson_hints(prof("subject"), grade, section))
+            if len(hints) == 1:
+                axis_now = next(iter(hints))
+                lesson_now = st.session_state.get(f"prep_lesson_pick|{sig}|{axis_now}")
+        if lesson_now in (None, "", last.get("lesson"), step.get("lesson")):
+            _apply_next_lesson(step)
+
+
+    def _advance_lesson_pick():
+        """Move the prep form to the next official lesson, if the lists are showing."""
+        ref = _built_lesson_ref()
+        parts = _sig_parts(ref.get("sig")) or (
+            prof("subject"),
+            st.session_state.get("prep_grade") or prof("grade"),
+            st.session_state.get("prep_section") or SECTION_NONE,
+        )
+        step = _next_lesson_step(parts[0], parts[1], parts[2], ref.get("axis"), ref.get("lesson"))
+        if _apply_next_lesson(step, parts[0], parts[1], parts[2]):
+            st.session_state._lesson_advanced = "axis" if step.get("kind") == "axis" else "next"
+            st.session_state._lesson_next_hint = step
+            return
+        st.session_state._lesson_advanced = step.get("kind") or "manual"
+        st.session_state._lesson_next_hint = step
+
+
+    with tab_lesson:
+        _subj = prof("subject") or "مادتك"
+        _lvl = grade_label()
+        _has_draft = bool(st.session_state.get("draft_lesson"))
+        _hero = (
+            "الورقة أمامك. عدّل ما لا يناسب قسمك، ثم حمّلها. القرار يبقى لك."
+            if _has_draft else
+            "اختر الدرس من البرنامج، أو اكتبه إن لم تجده. المسودة تخرج بعدها، وأنت تعدّلها قبل الطباعة."
+        )
+        st.markdown(
+            f"""<div class="desk-hero">
+            <div class="kicker">حصة اليوم · {_subj} · {_lvl}</div>
+            <h2>{"راجع جذاذتك" if _has_draft else "حضّر حصتي"}</h2>
+            <p>{_hero}</p>
+            </div>""",
+            unsafe_allow_html=True,
+        )
+        if st.session_state.get("_lesson_resumed_title") and _has_draft:
+            st.caption(f"عدت إلى آخر جذاذة: {st.session_state._lesson_resumed_title}")
+        if not _has_draft and st.session_state.get("_lesson_advanced") in ("next", "axis", "axis_end", "end", "empty", "custom", "manual"):
+            _adv_html = _next_lesson_html(st.session_state.get("_lesson_next_hint") or {"kind": st.session_state.get("_lesson_advanced")}, after_draft=False)
+            if _adv_html:
+                st.markdown(_adv_html, unsafe_allow_html=True)
+        if not _has_draft:
+            st.markdown(
+                """<div class="paper-card">
+                <div class="paper-kicker">عرض الدرس</div>
+                <h3>بعد مراجعة الجذاذة يظهر عرض الدرس.</h3>
+                <p>الجذاذة ورقتك.</p>
+                </div>""",
+                unsafe_allow_html=True,
+            )
+
+        def _lesson_form(rebuild=False):
+            with st.container(border=True):
+                st.markdown("#### بيانات الحصة")
+                st.caption("اختر المادة، ثم المستوى، ثم المحور، ثم الدرس. بعدها اضغط ابنِ المسودة.")
+                if st.session_state.get("subj_pick") not in SUBJECT_CHOICES:
+                    st.session_state.subj_pick = prof("subject") if prof("subject") in SUBJECT_CHOICES else SUBJECT_CHOICES[0]
+                st.selectbox("المادة", SUBJECT_CHOICES, key="subj_pick", on_change=pick_subject)
+                if st.session_state.get("prep_grade") not in GRADES_SECONDARY:
+                    st.session_state.prep_grade = prof("grade") if prof("grade") in GRADES_SECONDARY else GRADES_SECONDARY[0]
+                g1, g2 = st.columns(2)
+                prep_grade = g1.selectbox("مستوى هذه الحصة", GRADES_SECONDARY, key="prep_grade", on_change=pick_prep_grade)
+                prep_duration = g2.selectbox("مدة الحصة", ["55 دقيقة", "ساعة", "ساعتان"], key="prep_duration")
+                prep_section = SECTION_NONE
+                if prep_grade not in NO_SECTION_GRADES:
+                    if st.session_state.get("prep_section") not in SECTIONS:
+                        st.session_state.prep_section = prof("section") if prof("section") in SECTIONS else SECTION_NONE
+                    prep_section = st.selectbox("شعبة هذه الحصة", SECTIONS, key="prep_section")
+                if not rebuild:
+                    _propose_next_lesson()
+                    _hint = st.session_state.get("_lesson_next_hint")
+                    if _hint and not st.session_state.get("_lesson_advanced"):
+                        _hint_html = _next_lesson_html(_hint, after_draft=False)
+                        if _hint_html:
+                            st.markdown(_hint_html, unsafe_allow_html=True)
+                hints = usable_hints(lesson_hints(prof("subject"), prep_grade, prep_section)) if prof("subject").strip() and prof("subject") != SUBJECT_CHOICES[0] else {}
+                hint_sig = f"{prof('subject')}|{prep_grade}|{prep_section}"
+                if not prof("subject").strip() or prof("subject") == SUBJECT_CHOICES[0]:
+                    st.caption("بعد اختيار المادة والمستوى تظهر أسماء المحاور، ثم أسماء الدروس.")
+                    prep_axis, prep_title = "", ""
+                elif hints:
+                    axes = list(hints)
+                    generic_axis = len(axes) == 1 and axes[0] == "دروس البرنامج"
+                    if generic_axis:
+                        st.caption("دروس البرنامج لهذا المستوى. اضغط الدرس، أو اكتبه إن أردت إضافة درس.")
+                        prep_axis = axes[0]
+                        lesson_options = hints[prep_axis] + ["أكتب درساً آخر"]
+                        lesson_key = f"prep_lesson_pick|{hint_sig}|{prep_axis}"
+                        if st.session_state.get(lesson_key) not in lesson_options:
+                            st.session_state.pop(lesson_key, None)
+                        lesson_pick = st.selectbox("الدرس", lesson_options, key=lesson_key)
+                        prep_title = st.text_input("اكتب الدرس", key="prep_lesson") if lesson_pick == "أكتب درساً آخر" else lesson_pick
+                    else:
+                        st.caption("محاور ودروس البرنامج لهذا المستوى. اضغط فقط، واكتب إن أردت إضافة محور أو درس.")
+                        axis_options = axes + ["أكتب بنفسي"]
+                        axis_key = f"prep_axis_pick|{hint_sig}"
+                        if st.session_state.get(axis_key) not in axis_options:
+                            st.session_state.pop(axis_key, None)
+                        axis_pick = st.selectbox("المحور", axis_options, key=axis_key)
+                        prep_axis = st.text_input("اكتب المحور", key="prep_axis") if axis_pick == "أكتب بنفسي" else axis_pick
+                        if axis_pick == "أكتب بنفسي":
+                            prep_title = st.text_input("الدرس", key="prep_lesson", placeholder="عنوان الدرس")
+                        else:
+                            lesson_options = hints[axis_pick] + ["أكتب درساً آخر"]
+                            lesson_key = f"prep_lesson_pick|{hint_sig}|{axis_pick}"
+                            if st.session_state.get(lesson_key) not in lesson_options:
+                                st.session_state.pop(lesson_key, None)
+                            lesson_pick = st.selectbox("الدرس", lesson_options, key=lesson_key)
+                            prep_title = st.text_input("اكتب الدرس", key="prep_lesson") if lesson_pick == "أكتب درساً آخر" else lesson_pick
+                elif not subject_taught(prof("subject"), prep_grade, prep_section):
+                    st.caption("هذه المادة لا تُدرَّس في هذا المستوى. اختر مادة أخرى.")
+                    prep_axis, prep_title = "", ""
+                else:
+                    st.caption("لهذا المستوى وهذه المادة تكتب المحور والدرس بنفسك.")
+                    p1, p2 = st.columns(2)
+                    prep_axis = p1.text_input("المحور", key="prep_axis", placeholder="مثال: الأعداد والحساب")
+                    prep_title = p2.text_input("الدرس", key="prep_lesson", placeholder="عنوان الدرس")
+                prep_source = st.radio("مصدر المحتوى", ["أعتمد على البرنامج وعنوان الدرس", "أرفع صفحات من الكتاب أو صورة"],
+                                       horizontal=True, key="prep_source")
+                prep_files = []
+                if prep_source.startswith("أرفع"):
+                    st.caption("اضغط «صوّر الصفحة» وضع الورقة داخل الإطار.")
+                    prep_files = capture_sources("prep_lesson", file_label="📁 أو اختر صورة أو PDF أو أي ملف")
+                prep_note = st.text_input("ملاحظة قصيرة (اختياري)", key="prep_note", placeholder="مثال: ركّز على التمارين")
+                _go = "أعد بناء المسودة" if rebuild else "ابنِ المسودة"
+                st.caption(f"لغة هذه الجذاذة: {paper_language_for(prep_grade)}. تتبع المادة والمستوى.")
+                if st.button(_go, type="secondary" if rebuild else "primary", key="prep_go", use_container_width=True):
+                    if not prof("subject").strip():
+                        st.warning("اختر المادة من صفحة الجذاذة أولاً.")
+                    elif not str(prep_title or "").strip():
+                        st.warning("اختر الدرس أو اكتبه أولاً.")
+                    elif prep_source.startswith("أرفع") and not prep_files:
+                        st.warning("ارفع صفحة واحدة على الأقل، أو اختر الاعتماد على عنوان الدرس.")
+                    else:
+                        st.session_state._apply_prep_grade = True
+                        st.session_state.pop("_lesson_advanced", None)
+                        st.session_state.pop("_lesson_next_hint", None)
+                        _hints_now = usable_hints(lesson_hints(prof("subject"), prep_grade, prep_section))
+                        _axis_now = str(prep_axis or "").strip()
+                        _title_now = str(prep_title or "").strip()
+                        _custom_now = True
+                        if _hints_now:
+                            if _axis_now in _hints_now and _title_now in (_hints_now.get(_axis_now) or []):
+                                _custom_now = False
+                            elif len(_hints_now) == 1:
+                                _only = next(iter(_hints_now))
+                                if _title_now in (_hints_now.get(_only) or []):
+                                    _axis_now = _only
+                                    _custom_now = False
+                        st.session_state._lesson_pending_progress = {
+                            "axis": _axis_now, "lesson": _title_now, "custom": _custom_now,
+                        }
+                        _sec = prep_section if prep_grade not in NO_SECTION_GRADES else SECTION_NONE
+                        _level = prep_grade if prep_grade in NO_SECTION_GRADES or _sec in ("", SECTION_NONE) else f"{prep_grade} {_sec}"
+                        bits = [
+                            f"ابنِ جذاذة كاملة للدرس: {str(prep_title).strip()}.",
+                            f"المستوى: {_level}.",
+                            f"مدة الحصة: {prep_duration}.",
+                        ]
+                        if str(prep_axis or "").strip():
+                            bits.append(f"المحور: {str(prep_axis).strip()}.")
+                        if prep_note.strip():
+                            bits.append(f"ملاحظة الأستاذ: {prep_note.strip()}.")
+                        bits.append("استعمل القالب: الأهداف، التمهيد، الأنشطة، التقويم، الزمن، الموارد. وزّع الزمن بحيث يساوي مدة الحصة.")
+                        st.session_state["force_turn_lesson"] = (" ".join(bits), prep_files)
+                        st.session_state["_shots_prep_lesson"] = []
+                        st.session_state.pop("_lesson_resumed_title", None)
+                        st.rerun()
+
+        if _has_draft:
+            st.markdown(
+                """<div class="ready-strip">
+                <strong>الجذاذة جاهزة للمراجعة.</strong>
+                <span> المسودة وفّرت عليك الكتابة من الصفر. بقي التعديل والاعتماد، ثم التحميل.</span>
+                </div>""",
+                unsafe_allow_html=True,
+            )
+            preview_lesson(LANG, False, "draft")
+            _lesson_edit_open = bool(st.session_state.get("_shots_chat_lesson"))
+            with st.expander("عدّل بالكلام", expanded=_lesson_edit_open):
+                st.caption("اكتب التعديل كما تقوله لزميل: أضف مثالاً، اختصر التمهيد، غيّر التقويم.")
+                workshop("lesson", "اطلب تعديلاً على الجذاذة...", lesson_system, LessonTurn, prof("creativity"), handle_forced=False)
+            lesson_attach = st.checkbox("إرفاق صور الصفحات كملحق", key="lesson_attach")
+            color_picker_ui("lesson")
+            preview_lesson(LANG, lesson_attach, "export")
+            _built_ref = _built_lesson_ref()
+            _built_parts = _sig_parts(_built_ref.get("sig")) or (
+                prof("subject"),
+                st.session_state.get("prep_grade") or prof("grade"),
+                st.session_state.get("prep_section") or SECTION_NONE,
+            )
+            _next_step = _next_lesson_step(
+                _built_parts[0],
+                _built_parts[1],
+                _built_parts[2],
+                _built_ref.get("axis"),
+                _built_ref.get("lesson"),
+            )
+            _next_html = _next_lesson_html(_next_step, after_draft=True)
+            if _next_html:
+                st.markdown(_next_html, unsafe_allow_html=True)
+            n1, n2 = st.columns(2)
+            if n1.button("حضّر الحصة التالية", type="primary", use_container_width=True, key="next_lesson"):
+                _advance_lesson_pick()
+                reset_chat("lesson")
+                st.session_state._lesson_resume_done = True
+                st.session_state.pop("lesson_deck", None)
+                st.session_state.pop("_lesson_resumed_title", None)
+                st.rerun()
+            n2.caption("تبقى المادة والمستوى والمدة. الاختيار ينتقل، والمسودة تُبنى بعد موافقتك.")
+            with st.expander("غيّر الدرس أو أعد البناء", expanded=bool(st.session_state.get("_shots_prep_lesson"))):
+                _lesson_form(rebuild=True)
+        else:
+            _lesson_form(rebuild=False)
+            preview_lesson(LANG, False)
+        _forced_lesson = st.session_state.pop("force_turn_lesson", None)
+        if _forced_lesson:
+            run_turn("lesson", _forced_lesson[0], _forced_lesson[1], lesson_system, LessonTurn, prof("creativity"), bill=True)
+
+    # ---------- الامتحان ----------
+    with tab_exam:
+        _subj = prof("subject") or "مادتك"
+        _has_exam = bool(st.session_state.get("draft_exam"))
+        _exam_grade = st.session_state.get("exam_grade") or st.session_state.get("prep_grade") or prof("grade")
+        st.markdown(
+            f"""<div class="desk-hero">
+            <div class="kicker">فرض اليوم · {_subj} · {_exam_grade}</div>
+            <h2>{"راجع فرضك وسلّمه" if _has_exam else "حضّر فرضك"}</h2>
+            <p>{"راجع ورقة التلميذ وورقة الإصلاح قبل الطباعة." if _has_exam else "اختر الدروس ونوع الفرض. تخرج ورقة التلميذ وورقة الإصلاح معاً، وأنت تعدّلهما قبل الطباعة."}</p>
+            </div>""",
+            unsafe_allow_html=True,
+        )
+        if st.session_state.get("_exam_resumed_title") and _has_exam:
+            st.caption(f"عدت إلى آخر فرض: {st.session_state._exam_resumed_title}")
+
+        def _exam_method_box():
+            saved = ""
+            methods = prof("exam_methods")
+            if isinstance(methods, dict):
+                saved = str(methods.get(exam_method_key()) or "").strip()
+            if st.session_state.pop("_exam_method_saved", False):
+                st.success("حُفظت طريقتك لهذه المادة وهذا المستوى.")
+            if saved:
+                st.caption("طريقة محفوظة لهذه المادة وهذا المستوى. الفرض التالي يُبنى عليها.")
+            _past_open = bool(st.session_state.get("_shots_exam_past"))
+            with st.expander("إن شئت، أبني على فروضك السابقة", expanded=_past_open):
+                st.caption("اختياري. فرضان من نفس المادة والمستوى يكفيان. ارفع ورقة فارغة بلا أسماء تلاميذ. نستخرج طريقتك فقط، ولا ننسخ أسئلة الفرض القديم.")
+                st.caption("اضغط «صوّر الصفحة» وضع الورقة داخل الإطار.")
+                past_files = capture_sources("exam_past", file_label="📁 أو اختر صورة أو PDF أو Word")
+                if st.button("افهم طريقتي", key="exam_past_go", use_container_width=True):
+                    if not past_files:
+                        st.warning("ارفع فرضاً واحداً على الأقل، أو تابع بهيكل المادة.")
+                    else:
+                        with st.spinner("أقرأ طريقة فروضك..."):
+                            try:
+                                res = extract_style(
+                                    [f.getvalue() for f in past_files if is_image_name(f.name)],
+                                    "امتحان سابق. استخرج الطريقة فقط: ترتيب الأجزاء، أنواع الأسئلة، توزيع النقاط، والصياغة. لا تنسخ الأسئلة",
+                                    [t for t in (doc_to_text(f.name, f.getvalue()) for f in past_files if not is_image_name(f.name)) if t],
+                                )
+                                st.session_state.exam_method_draft = res
+                                st.session_state.exam_method_edit = res
+                                st.session_state.exam_method_edit_after = res
+                                st.session_state._shots_exam_past = []
+                            except Exception as e:
+                                log.exception("exam style")
+                                st.error(friendly_error(e))
+                if st.session_state.get("exam_method_draft") and not st.session_state.get("draft_exam"):
+                    if "exam_method_edit" not in st.session_state:
+                        st.session_state.exam_method_edit = st.session_state.exam_method_draft
+                    st.text_area("هكذا فهمت طريقتك. عدّلها إن شئت، ثم اعتمدها.", key="exam_method_edit", height=140)
+                    if st.button("اعتمد هذه الطريقة", type="primary", key="exam_method_save", use_container_width=True):
+                        save_exam_method(st.session_state.get("exam_method_edit"))
+                        st.session_state.pop("exam_method_draft", None)
+                        st.session_state.pop("exam_method_edit", None)
+                        st.session_state._exam_method_saved = True
+                        st.rerun()
+
+        def _exam_form(rebuild=False):
+            with st.container(border=True):
+                st.markdown("#### بيانات الفرض")
+                st.caption("المستوى والدروس والنوع والمدة والمجموع تكفي. الكتاب اختياري، والكتابة اليدوية تبقى متاحة.")
+                if st.session_state.get("exam_grade") not in GRADES_SECONDARY:
+                    st.session_state.exam_grade = prof("grade") if prof("grade") in GRADES_SECONDARY else GRADES_SECONDARY[0]
+                g1, g2 = st.columns(2)
+                exam_grade = g1.selectbox("مستوى هذا الفرض", GRADES_SECONDARY, key="exam_grade", on_change=pick_exam_grade)
+                exam_section = SECTION_NONE
+                if exam_grade not in NO_SECTION_GRADES:
+                    if st.session_state.get("exam_section") not in SECTIONS:
+                        st.session_state.exam_section = st.session_state.get("prep_section") if st.session_state.get("prep_section") in SECTIONS else (prof("section") if prof("section") in SECTIONS else SECTION_NONE)
+                    exam_section = g2.selectbox("شعبة هذا الفرض", SECTIONS, key="exam_section")
+                ex_type = st.selectbox("نوع الفرض", ["فرض مراقبة عدد 1", "فرض مراقبة عدد 2", "فرض تأليفي عدد 1", "فرض تأليفي عدد 2",
+                                                      "فرض تأليفي عدد 3", "فرض منزلي", "اختبار"], key="ex_type")
+                d1, d2, d3 = st.columns(3)
+                if st.session_state.get("ex_duration") not in ("ساعة واحدة", "ساعتان", "3 ساعات", "4 ساعات"):
+                    st.session_state.ex_duration = "ساعتان"
+                ex_duration = d1.selectbox("المدة", ["ساعة واحدة", "ساعتان", "3 ساعات", "4 ساعات"], key="ex_duration")
+                ex_total = d2.number_input("المجموع", min_value=1.0, max_value=100.0, value=20.0, step=1.0, key="ex_total")
+                ex_date = d3.date_input("التاريخ", datetime.now(), key="ex_date").strftime("%d/%m/%Y")
+                hints = usable_hints(lesson_hints(prof("subject"), exam_grade, exam_section))
+                lesson_choices = []
+                if not subject_taught(prof("subject"), exam_grade, exam_section):
+                    st.caption("هذه المادة لا تُدرَّس في هذا المستوى. اختر مادة أخرى.")
+                elif hints:
+                    for axis, lessons in hints.items():
+                        for lesson in lessons:
+                            lesson_choices.append(f"{axis} — {lesson}")
+                    st.caption("اختر دروس الفرض من البرنامج. يمكنك إضافة موضوع بيدك.")
+                pick_key = f"exam_lessons|{prof('subject')}|{exam_grade}|{exam_section}"
+                if st.session_state.get(pick_key):
+                    st.session_state[pick_key] = [x for x in st.session_state[pick_key] if x in lesson_choices]
+                picked = st.multiselect("دروس الفرض", lesson_choices, key=pick_key) if lesson_choices else []
+                if picked:
+                    _picked_html = "".join(f"<p>{html.escape(western_digits(item))}</p>" for item in picked)
+                    st.markdown(f'<div class="picked-lessons"><strong>الدروس المختارة</strong>{_picked_html}</div>', unsafe_allow_html=True)
+                if not rebuild:
+                    st.text_area("ملاحظات الأستاذ (اختياري)", key="exam_note", height=90,
+                                 placeholder="مثال: ركّز على وضعية إدماجية، أو خفّف الجزء الأول")
+                extra = st.text_input("موضوع أو درس آخر (اختياري)", key="exam_extra", placeholder="اكتبه إن لم تجده في القائمة")
+                exam_source = st.radio("مصدر الأسئلة", ["أعتمد على الدروس المختارة", "أرفع صفحات من الكتاب أو صورة"],
+                                       horizontal=True, key="exam_source")
+                exam_files = []
+                if exam_source.startswith("أرفع"):
+                    st.caption("اضغط «صوّر الصفحة» وضع الورقة داخل الإطار.")
+                    exam_files = capture_sources("prep_exam", file_label="📁 أو اختر صورة أو PDF أو أي ملف")
+                _exam_method_box()
+                st.caption(f"لغة هذا الفرض: {paper_language_for(exam_grade)}. تتبع المادة والمستوى، ويمكنك تغييرها من القائمة الجانبية.")
+                _go = "أعد بناء الفرض" if rebuild else "ابنِ الفرض"
+                if st.button(_go, type="secondary" if rebuild else "primary", key="exam_go", use_container_width=True):
+                    topics = [p.split(" — ", 1)[-1] for p in picked]
+                    if extra.strip():
+                        topics.append(extra.strip())
+                    if not prof("subject").strip():
+                        st.warning("اختر المادة من صفحة الجذاذة أولاً.")
+                    elif not topics and not exam_files:
+                        st.warning("اختر درساً واحداً على الأقل، أو اكتبه، أو ارفع صفحة.")
+                    elif exam_source.startswith("أرفع") and not exam_files:
+                        st.warning("ارفع صفحة واحدة على الأقل، أو اختر الاعتماد على الدروس.")
+                    else:
+                        st.session_state._apply_exam_grade = True
+                        _level = exam_grade if exam_grade in NO_SECTION_GRADES or exam_section in ("", SECTION_NONE) else f"{exam_grade} {exam_section}"
+                        title = ex_type
+                        bits = [
+                            f"ابنِ {title} كاملاً مع سلّم إصلاح كل سؤال.",
+                            f"المستوى: {_level}.",
+                            f"المدة: {ex_duration}.",
+                            f"المجموع: {float(ex_total):g}.",
+                            f"التاريخ: {ex_date}.",
+                        ]
+                        if topics:
+                            bits.append("المواضيع: " + "؛ ".join(topics) + ".")
+                        _exam_note = str(st.session_state.get("exam_note") or "").strip()
+                        if _exam_note:
+                            bits.append("ملاحظة الأستاذ: " + _exam_note + ".")
+                        bits.append("اتبع طريقة الأستاذ إن وُجدت، وإلا هيكل المادة. ورقة التلميذ بلا أجوبة.")
+                        st.session_state["force_turn_exam"] = (" ".join(bits), exam_files)
+                        st.session_state["_shots_prep_exam"] = []
+                        st.session_state.pop("_exam_resumed_title", None)
+                        st.rerun()
+
+        exam_title = st.session_state.get("ex_type") or "فرض مراقبة عدد 1"
+        exam_duration = st.session_state.get("ex_duration") or "ساعتان"
+        exam_total_now = float(st.session_state.get("ex_total") or 20)
+        exam_date = st.session_state.get("ex_date")
+        if hasattr(exam_date, "strftime"):
+            exam_date = exam_date.strftime("%d/%m/%Y")
+        exam_date = exam_date or datetime.now().strftime("%d/%m/%Y")
+        meta = doc_meta() | {"exam_title": exam_title, "duration": exam_duration, "date": exam_date, "total": exam_total_now}
+
+        if _has_exam:
+            st.markdown(
+                """<div class="ready-strip">
+                <strong>الفرض جاهز للمراجعة.</strong>
+                <span> ورقة التلميذ وورقة الإصلاح خرجتا معاً. بقي التعديل والاعتماد، ثم التحميل.</span>
+                </div>""",
+                unsafe_allow_html=True,
+            )
+            exam_attach = st.checkbox("إرفاق صور الصفحات كملحق", key="exam_attach")
+            color_picker_ui("exam")
+            preview_exam(LANG, meta, exam_total_now, exam_attach)
+            st.text_area("ملاحظات الأستاذ (اختياري)", key="exam_note", height=90,
+                         placeholder="مثال: ركّز على وضعية إدماجية، أو خفّف الجزء الأول")
+            if st.button("احفظ الملاحظة", key="exam_note_save", use_container_width=True):
+                _note = str(st.session_state.get("exam_note") or "").strip()
+                _draft_exam = st.session_state.get("draft_exam") or {}
+                _draft_exam["teacher_note"] = _note
+                st.session_state.draft_exam = _draft_exam
+                save_draft(st.session_state["chat_id_exam"], "exam", _draft_exam)
+                st.success("حُفظت الملاحظة مع هذا الفرض.")
+            _saved_now = ""
+            _methods_now = prof("exam_methods")
+            if isinstance(_methods_now, dict):
+                _saved_now = str(_methods_now.get(exam_method_key()) or "").strip()
+            if _saved_now:
+                st.caption("طريقة محفوظة لهذه المادة وهذا المستوى. الفرض التالي يُبنى عليها.")
+            if st.session_state.pop("_exam_method_saved", False):
+                st.success("حُفظت طريقتك لهذه المادة وهذا المستوى.")
+            if st.button("احفظ طريقة هذا الفرض", key="exam_keep_method", use_container_width=True):
+                summary = summarize_exam_method(st.session_state.draft_exam)
+                st.session_state.exam_method_draft = summary
+                st.session_state.exam_method_edit_after = summary
+                st.rerun()
+            if st.session_state.get("exam_method_draft") and _has_exam:
+                if "exam_method_edit_after" not in st.session_state:
+                    st.session_state.exam_method_edit_after = st.session_state.exam_method_draft
+                st.text_area("هذه طريقة هذا الفرض. عدّلها ثم اعتمدها للمستويات القادمة.", key="exam_method_edit_after", height=140)
+                if st.button("اعتمد هذه الطريقة", type="primary", key="exam_method_save_after", use_container_width=True):
+                    save_exam_method(st.session_state.get("exam_method_edit_after"))
+                    st.session_state.pop("exam_method_draft", None)
+                    st.session_state.pop("exam_method_edit_after", None)
+                    st.session_state._exam_method_saved = True
+                    st.rerun()
+            n1, n2 = st.columns(2)
+            if n1.button("حضّر فرضاً جديداً", type="primary", use_container_width=True, key="next_exam"):
+                reset_chat("exam")
+                st.session_state._exam_resume_done = True
+                st.session_state.pop("_exam_resumed_title", None)
+                st.rerun()
+            n2.caption("تبقى المادة والمستوى. الفرض السابق يبقى في محفوظاتك.")
+            _exam_edit_open = bool(st.session_state.get("_shots_chat_exam"))
+            with st.expander("عدّل بالكلام", expanded=_exam_edit_open):
+                st.caption("اكتب التعديل كما تقوله لزميل: غيّر سؤالاً، عدّل النقاط، شدّد السلّم.")
+                workshop("exam", "اطلب تعديلاً على الفرض أو سلّمه...",
+                         lambda: exam_system(exam_title, exam_total_now), ExamTurn, min(prof("creativity"), 0.5), handle_forced=False)
+            with st.expander("غيّر الفرض أو أعد البناء", expanded=bool(st.session_state.get("_shots_prep_exam")) or bool(st.session_state.get("_shots_exam_past"))):
+                _exam_form(rebuild=True)
+        else:
+            _exam_form(rebuild=False)
+            preview_exam(LANG, meta, exam_total_now, False)
+        _forced_exam = st.session_state.pop("force_turn_exam", None)
+        if _forced_exam:
+            run_turn("exam", _forced_exam[0], _forced_exam[1],
+                     lambda: exam_system(exam_title, exam_total_now), ExamTurn, min(prof("creativity"), 0.5), bill=True)
+
+    # ---------- المصحح ----------
+    with tab_grader:
+        if user["email"] and not st.session_state.get("grades_loaded"):
+            st.session_state.grades_loaded = True
+            try:
+                _gs = load_grade_set(user["email"])
+            except Exception:
+                _gs = None
+            if _gs and "grades" not in st.session_state:
+                st.session_state.grades = _gs.get("grades")
+                st.session_state.roster = _gs.get("roster") or []
+                st.session_state.class_name = _gs.get("class_name", "")
+                st.session_state.class_size = int(_gs.get("class_size", 0) or 0)
+                st.session_state.absent_n = int(_gs.get("absent", 0) or 0)
+        st.subheader("تصحيح أوراق التلاميذ")
+        st.caption("صوّر الورقة، راجع العلامة، ثم اعتمدها.")
+        _top = st.container()
+
+        def parse_roster(text, file):
+            names = []
+            if file is not None:
+                try:
+                    dfr = pd.read_csv(file) if file.name.lower().endswith(".csv") else pd.read_excel(file)
+                    col = next((c for c in dfr.columns if any(k in str(c).lower() for k in ("اسم", "name", "nom"))), dfr.columns[0])
+                    names += [str(x).strip() for x in dfr[col].dropna()]
+                except Exception:
+                    st.error("تعذرت قراءة الملف. استعمل Excel أو CSV يحوي عمود الأسماء.")
+            names += [x.strip() for x in (text or "").splitlines() if x.strip()]
+            seen, out = set(), []
+            for n in names:
+                if n not in seen:
+                    seen.add(n); out.append(n)
+            return out
+
+
+
+        # ===== الامتحان والبارم =====
+        _opts = {"— امتحان لم أنشئه هنا —": None}
+        if st.session_state.get("draft_exam"):
+            _opts["الامتحان المفتوح الآن"] = ("current", None)
+        try:
+            for c_id, c_title, c_time, c_type in get_all_chats(user["owner"])[:20]:
+                if c_type != "lesson":
+                    _opts[f"{c_title} — {c_time}"] = ("saved", c_id)
+        except Exception:
+            pass
+        _labels = list(_opts)
+        _default = 1 if len(_labels) > 1 and _labels[1] == "الامتحان المفتوح الآن" else 0
+        _pick = st.selectbox("📝 الامتحان", _labels, index=_default, key="grade_exam_pick")
+        draft, _sel = None, _opts.get(_pick)
+        if _sel:
+            draft = st.session_state.get("draft_exam") if _sel[0] == "current" else load_draft(_sel[1])
+        use_key = bool(draft)
+        exam_text, barem = "", ""
+        exam_files = []
+        barem_files = []
+        _barem_token = str(_pick)
+        if draft:
+            barem = draft_barem_text(draft)
+            _barem_token = f"{_pick}|{exam_total(draft):g}|{len(all_questions(draft))}"
+        else:
+            kept_exam = st.session_state.get("_grade_exam_files")
+            kept_barem = st.session_state.get("_grade_barem_files")
+            if kept_exam:
+                exam_files = [UpFile(name, data) for name, data in kept_exam]
+            else:
+                exam_files = [UpFile(name, data) for _, name, data in (st.session_state.get("_shots_exam_src") or [])]
+            if kept_barem:
+                barem_files = [UpFile(name, data) for name, data in kept_barem]
+            else:
+                barem_files = [UpFile(name, data) for _, name, data in (st.session_state.get("_shots_barem_src") or [])]
+            _ek = (tuple((f.name, getattr(f, "size", 0)) for f in (exam_files or [])),
+                   tuple((f.name, getattr(f, "size", 0)) for f in (barem_files or [])))
+            _ec = st.session_state.get("_exam_cache")
+            if _ec and _ec[0] == _ek:
+                exam_text, _bf_text = _ec[1], _ec[2]
+            else:
+                exam_text, _bf_text = "", ""
+            _typed_barem = str(st.session_state.get("barem_text") or st.session_state.get("_grade_barem_text") or "").strip()
+            if _typed_barem:
+                st.session_state["_grade_barem_text"] = _typed_barem
+            barem = (_typed_barem + "\n" + _bf_text).strip()
+            _barem_token = f"{_pick}|{hashlib.sha1(barem.encode('utf-8', 'ignore')).hexdigest()[:12]}|{len(exam_files or [])}"
+        _barem_ready = st.session_state.get("_barem_ok") == _barem_token and bool(barem) and (bool(draft) or bool(exam_files))
+        _saved_method = saved_grading_method()
+        _method_ready = bool(_saved_method) and not st.session_state.get("_calib_update")
+        _step = 1 if not _barem_ready else (2 if not _method_ready else 3)
+        if st.session_state.get("_grade_unlocked") != _step:
+            st.session_state.grade_view = _step
+            st.session_state._grade_unlocked = _step
+        _view = int(st.session_state.get("grade_view") or _step)
+        if _view not in (1, 2, 3):
+            _view = _step
+            st.session_state.grade_view = _view
+        _scope = " · ".join(x for x in (prof("subject") or "المادة", grade_label()) if x)
+        st.markdown(f'<div class="grade-scope">{_scope}</div>', unsafe_allow_html=True)
+        st.caption("طريقة التصحيح تُحفظ لهذه المادة وهذا المستوى" + (" وهذه الشعبة." if prof("grade") not in NO_SECTION_GRADES and prof("section") not in ("", SECTION_NONE) else "."))
+        st.caption("اضغط أي خانة فتتغير الصفحة. إن نقص شيء، يظهر لك في الخانة نفسها.")
+        gs1, gs2, gs3 = st.columns(3)
+        if gs1.button("1  السلّم", key="grade_step_1", use_container_width=True, type="primary" if _view == 1 else "secondary"):
+            st.session_state.grade_view = 1
+            st.session_state.pop("_grade_lock_msg", None)
+            st.rerun()
+        if gs2.button("2  طريقتك", key="grade_step_2", use_container_width=True, type="primary" if _view == 2 else "secondary"):
+            st.session_state.grade_view = 2
+            st.session_state.pop("_grade_lock_msg", None)
+            st.rerun()
+        if gs3.button("3  أوراق القسم", key="grade_step_3", use_container_width=True, type="primary" if _view == 3 else "secondary"):
+            st.session_state.grade_view = 3
+            st.session_state.pop("_grade_lock_msg", None)
+            st.rerun()
+        st.html(
+            """<script>
+            (function () {
+              function keepStepRow() {
+                const phone = Math.min(window.innerWidth || 9999, (window.visualViewport && window.visualViewport.width) || 9999) <= 768;
+                const blocks = document.querySelectorAll('[data-testid="stHorizontalBlock"]');
+                blocks.forEach(function (block) {
+                  const labels = Array.from(block.querySelectorAll("button")).map(function (btn) {
+                    return (btn.innerText || "").replace(/\\s+/g, " ").trim();
+                  });
+                  const hit = labels.some(function (t) { return t.indexOf("السلّم") !== -1; })
+                    && labels.some(function (t) { return t.indexOf("طريقتك") !== -1; });
+                  if (!hit) return;
+                  block.style.setProperty("display", "flex", "important");
+                  block.style.setProperty("flex-wrap", phone ? "wrap" : "nowrap", "important");
+                  block.style.setProperty("gap", "8px", "important");
+                  Array.from(block.children).forEach(function (col) {
+                    col.style.setProperty("min-width", phone ? "100%" : "0", "important");
+                    col.style.setProperty("flex", phone ? "1 1 100%" : "1 1 0", "important");
+                    col.style.setProperty("width", phone ? "100%" : "auto", "important");
+                  });
+                  block.querySelectorAll("button").forEach(function (btn) {
+                    btn.style.setProperty("min-height", "56px", "important");
+                    btn.style.setProperty("font-weight", "700", "important");
+                    btn.style.setProperty("opacity", "1", "important");
+                    btn.style.pointerEvents = "auto";
+                  });
+                });
+              }
+              keepStepRow();
+              if (!window.__gradeStepRowWatch) {
+                window.__gradeStepRowWatch = new MutationObserver(keepStepRow);
+                window.__gradeStepRowWatch.observe(document.body, { childList: true, subtree: true });
+              }
+            })();
+            </script>""",
+            unsafe_allow_javascript=True,
+        )
+
+        if _view == 1:
+            if draft:
+                with st.container(border=True):
+                    st.markdown("**سلّم الإصلاح**")
+                    st.caption("راجع الأسئلة والنقاط. عناصر الإجابة داخل كل سؤال. إن أردت تعديل السلّم، عدّل الفرض من تبويب فروضي.")
+                    if st.button("اعتمد هذا السلّم", type="primary", key="barem_ok_draft", use_container_width=True):
                         st.session_state["_barem_ok"] = _barem_token
                         st.session_state.grade_view = 3 if saved_grading_method() else 2
                         st.session_state.pop("_grade_lock_msg", None)
                         st.rerun()
-                    with st.expander("راجع السلّم كما قُرئ", expanded=True):
-                        st.text(barem[:4000])
-        _barem_ready = st.session_state.get("_barem_ok") == _barem_token and bool(barem) and (bool(draft) or bool(exam_files))
-
-    if _barem_ready and _view != 1:
-        if not draft:
-            _keep_typed = str(st.session_state.get("barem_text") or st.session_state.get("_grade_barem_text") or "").strip()
-            if _keep_typed:
-                st.session_state["_grade_barem_text"] = _keep_typed
-        with st.expander("السلّم المعتمد", expanded=False):
-            st.caption(f"العلامة القصوى {exam_total(draft):g}." if draft else "راجعت السلّم واعتمدته.")
-            st.text((barem or "")[:4000])
-
-    if _view == 2 and not _barem_ready:
-        with st.container(border=True):
-            st.markdown("**طريقتك في الإصلاح**")
-            st.info("اعتمد السلّم أولاً. بعدها تصوّر الأوراق المصححة وتحفظ طريقتك.")
-            if st.button("ارجع إلى السلّم", type="primary", key="grade_back_from_2", use_container_width=True):
-                st.session_state.grade_view = 1
-                st.rerun()
-
-    if _view == 2 and _barem_ready:
-        with st.container(border=True):
-            st.markdown("**طريقتك في الإصلاح**")
-            if _saved_method and not st.session_state.get("_calib_update"):
-                st.success("✓ طريقة التصحيح محفوظة لهذه المادة وهذا المستوى" + (" وهذه الشعبة." if prof("grade") not in NO_SECTION_GRADES and prof("section") not in ("", SECTION_NONE) else "."))
-                st.caption(_saved_method)
-                if st.button("حدّث طريقتي من أوراق مصححة", key="calib_update_btn", use_container_width=True):
-                    st.session_state["_calib_update"] = True
-                    st.rerun()
+                    for i, (_, q) in enumerate(all_questions(draft), 1):
+                        st.markdown(f"**{i}.** {q['text']}  \n`{float(q['points']):g} ن`")
+                        with st.expander("عناصر الإجابة"):
+                            st.write(q.get("answer") or "—")
             else:
-                _first = ("أول مرة في هذه المادة وهذا المستوى وهذه الشعبة."
-                          if prof("grade") not in NO_SECTION_GRADES and prof("section") not in ("", SECTION_NONE)
-                          else "أول مرة في هذه المادة وهذا المستوى.")
-                st.markdown(
-                    f"""<div class="grade-first">
-                    <p><b>{_first}</b></p>
-                    <p>صوّر ثلاث أوراق صحّحتها بيدك: ورقة قوية، وورقة متوسطة، وورقة ضعيفة.</p>
-                    <p>عليها علاماتك وملاحظاتك، بلا أسماء إن أمكن.</p>
-                    <p>منها أفهم أسلوبك، ثم أقترح العلامة كما تصحّح أنت.</p>
-                    <p>تراجع الطريقة، تعدّلها إن شئت، وتعتمدها. القرار يبقى لك، والعلامة تكتبها أنت على الورقة.</p>
-                    </div>""",
-                    unsafe_allow_html=True,
-                )
-                _labels_c = ["ورقة قوية", "ورقة متوسطة", "ورقة ضعيفة"]
-                _cn = 3
-                st.session_state.calib_n = _cn
-                st.session_state.pop("calib_extra", None)
-                if "calib_cur" not in st.session_state:
-                    st.session_state.calib_cur = 0
-                _cc = min(int(st.session_state.calib_cur), _cn - 1)
-                st.session_state.calib_cur = _cc
-                files_store = st.session_state.setdefault("calib_files", {})
-                def _calib_pages(k):
-                    shots = list(st.session_state.get("calib_bag", {}).get(k, []))
-                    fs = expand_pages(norm_files(files_store.get(k) or [], IMG_TYPES + ["pdf"]))
-                    return [data for _, data in shots] + [f.getvalue() for f in fs]
-                papers = [_calib_pages(k) for k in range(_cn) if _calib_pages(k)]
-                ready_n = sum(1 for k in range(3) if _calib_pages(k))
-                st.caption(f"الأوراق الجاهزة: {ready_n} من 3.")
-                jcols = st.columns(_cn)
-                for i in range(_cn):
-                    mark = "✓ " if _calib_pages(i) else ""
-                    if jcols[i].button(f"{mark}{_labels_c[i]}", key=f"calib_jump_{i}", use_container_width=True):
-                        st.session_state.calib_cur = i
+                with st.container(border=True):
+                    st.markdown("**امتحان لم يُنشأ هنا**")
+                    st.caption("صوّر ورقة الامتحان، ثم سلّم الإصلاح. بلا سلّم لا يبدأ التصحيح.")
+                    st.markdown("**ورقة الامتحان**")
+                    exam_files = capture_sources("exam_src", file_label="المعرض — أي صورة أو ملف من الهاتف")
+                    st.markdown("**سلّم الإصلاح**")
+                    barem_files = capture_sources("barem_src", file_label="المعرض — أي صورة أو ملف من الهاتف")
+                    _new_exam = [(f.name, f.getvalue()) for f in (exam_files or [])]
+                    _new_barem_files = [(f.name, f.getvalue()) for f in (barem_files or [])]
+                    if _new_exam:
+                        st.session_state["_grade_exam_files"] = _new_exam
+                    elif st.session_state.get("_grade_exam_files"):
+                        exam_files = [UpFile(name, data) for name, data in st.session_state["_grade_exam_files"]]
+                    if _new_barem_files:
+                        st.session_state["_grade_barem_files"] = _new_barem_files
+                    elif st.session_state.get("_grade_barem_files"):
+                        barem_files = [UpFile(name, data) for name, data in st.session_state["_grade_barem_files"]]
+                    _exam_gone = st.session_state.get("_shot_dismiss_exam_src") or set()
+                    _barem_gone = st.session_state.get("_shot_dismiss_barem_src") or set()
+                    exam_files = [f for f in (exam_files or []) if _digest(f.getvalue()) not in _exam_gone]
+                    barem_files = [f for f in (barem_files or []) if _digest(f.getvalue()) not in _barem_gone]
+                    st.session_state["_grade_exam_files"] = [(f.name, f.getvalue()) for f in exam_files]
+                    st.session_state["_grade_barem_files"] = [(f.name, f.getvalue()) for f in barem_files]
+                    if "barem_text" not in st.session_state and st.session_state.get("_grade_barem_text"):
+                        st.session_state.barem_text = st.session_state.get("_grade_barem_text")
+                    barem_text = st.text_area("أو اكتب السلّم هنا إن كان قصيراً", key="barem_text", height=90,
+                                              placeholder="س1 (4 ن): التعريف (1) — المثال (1) — الربط (2)")
+                    if str(barem_text or "").strip():
+                        st.session_state["_grade_barem_text"] = str(barem_text).strip()
+                    _ek = (tuple((f.name, getattr(f, "size", 0)) for f in (exam_files or [])),
+                           tuple((f.name, getattr(f, "size", 0)) for f in (barem_files or [])))
+                    _ec = st.session_state.get("_exam_cache")
+                    if _ec and _ec[0] == _ek:
+                        exam_text, _bf_text = _ec[1], _ec[2]
+                    else:
+                        exam_text, _bf_text = "", ""
+                        if _ec and _ec[0] != _ek:
+                            st.session_state.pop("_exam_cache", None)
+                    if (exam_files or barem_files) and st.button("اقرأ السلّم من الصور", key="read_barem_photos", use_container_width=True):
+                        with st.spinner("أقرأ الصور..."):
+                            try:
+                                exam_text = "\n".join(x for x in (read_any(f.name, f.getvalue()) for f in exam_files) if x).strip()
+                                _bf_text = "\n".join(x for x in (read_any(f.name, f.getvalue()) for f in barem_files) if x).strip()
+                                st.session_state["_exam_cache"] = (_ek, exam_text, _bf_text)
+                            except Exception:
+                                log.exception("exam/barem read")
+                                st.warning("تعذرت قراءة إحدى الصورتين. صوّر صفحة أوضح.")
+                        st.rerun()
+                    barem = (str(barem_text or "").strip() + "\n" + _bf_text).strip()
+                    _barem_token = f"{_pick}|{hashlib.sha1(barem.encode('utf-8', 'ignore')).hexdigest()[:12]}|{len(exam_files or [])}"
+                    if not exam_files:
+                        st.info("صوّر ورقة الامتحان.")
+                    elif not barem:
+                        st.info("صوّر سلّم الإصلاح أو اكتبه. بلا سلّم لا يبدأ التصحيح.")
+                    else:
+                        if st.button("اعتمد هذا السلّم", type="primary", key="barem_ok_ext", use_container_width=True):
+                            st.session_state["_grade_barem_text"] = str(barem_text or st.session_state.get("_grade_barem_text") or "").strip()
+                            st.session_state["_barem_ok"] = _barem_token
+                            st.session_state.grade_view = 3 if saved_grading_method() else 2
+                            st.session_state.pop("_grade_lock_msg", None)
+                            st.rerun()
+                        with st.expander("راجع السلّم كما قُرئ", expanded=True):
+                            st.text(barem[:4000])
+            _barem_ready = st.session_state.get("_barem_ok") == _barem_token and bool(barem) and (bool(draft) or bool(exam_files))
+
+        if _barem_ready and _view != 1:
+            if not draft:
+                _keep_typed = str(st.session_state.get("barem_text") or st.session_state.get("_grade_barem_text") or "").strip()
+                if _keep_typed:
+                    st.session_state["_grade_barem_text"] = _keep_typed
+            with st.expander("السلّم المعتمد", expanded=False):
+                st.caption(f"العلامة القصوى {exam_total(draft):g}." if draft else "راجعت السلّم واعتمدته.")
+                st.text((barem or "")[:4000])
+
+        if _view == 2 and not _barem_ready:
+            with st.container(border=True):
+                st.markdown("**طريقتك في الإصلاح**")
+                st.info("اعتمد السلّم أولاً. بعدها تصوّر الأوراق المصححة وتحفظ طريقتك.")
+                if st.button("ارجع إلى السلّم", type="primary", key="grade_back_from_2", use_container_width=True):
+                    st.session_state.grade_view = 1
+                    st.rerun()
+
+        if _view == 2 and _barem_ready:
+            with st.container(border=True):
+                st.markdown("**طريقتك في الإصلاح**")
+                if _saved_method and not st.session_state.get("_calib_update"):
+                    st.success("✓ طريقة التصحيح محفوظة لهذه المادة وهذا المستوى" + (" وهذه الشعبة." if prof("grade") not in NO_SECTION_GRADES and prof("section") not in ("", SECTION_NONE) else "."))
+                    st.caption(_saved_method)
+                    if st.button("حدّث طريقتي من أوراق مصححة", key="calib_update_btn", use_container_width=True):
+                        st.session_state["_calib_update"] = True
+                        st.rerun()
+                else:
+                    _first = ("أول مرة في هذه المادة وهذا المستوى وهذه الشعبة."
+                              if prof("grade") not in NO_SECTION_GRADES and prof("section") not in ("", SECTION_NONE)
+                              else "أول مرة في هذه المادة وهذا المستوى.")
+                    st.markdown(
+                        f"""<div class="grade-first">
+                        <p><b>{_first}</b></p>
+                        <p>صوّر ثلاث أوراق صحّحتها بيدك: ورقة قوية، وورقة متوسطة، وورقة ضعيفة.</p>
+                        <p>عليها علاماتك وملاحظاتك، بلا أسماء إن أمكن.</p>
+                        <p>منها أفهم أسلوبك، ثم أقترح العلامة كما تصحّح أنت.</p>
+                        <p>تراجع الطريقة، تعدّلها إن شئت، وتعتمدها. القرار يبقى لك، والعلامة تكتبها أنت على الورقة.</p>
+                        </div>""",
+                        unsafe_allow_html=True,
+                    )
+                    _labels_c = ["ورقة قوية", "ورقة متوسطة", "ورقة ضعيفة"]
+                    _cn = 3
+                    st.session_state.calib_n = _cn
+                    st.session_state.pop("calib_extra", None)
+                    if "calib_cur" not in st.session_state:
+                        st.session_state.calib_cur = 0
+                    _cc = min(int(st.session_state.calib_cur), _cn - 1)
+                    st.session_state.calib_cur = _cc
+                    files_store = st.session_state.setdefault("calib_files", {})
+                    def _calib_pages(k):
+                        shots = list(st.session_state.get("calib_bag", {}).get(k, []))
+                        fs = expand_pages(norm_files(files_store.get(k) or [], IMG_TYPES + ["pdf"]))
+                        return [data for _, data in shots] + [f.getvalue() for f in fs]
+                    papers = [_calib_pages(k) for k in range(_cn) if _calib_pages(k)]
+                    ready_n = sum(1 for k in range(3) if _calib_pages(k))
+                    st.caption(f"الأوراق الجاهزة: {ready_n} من 3.")
+                    jcols = st.columns(_cn)
+                    for i in range(_cn):
+                        mark = "✓ " if _calib_pages(i) else ""
+                        if jcols[i].button(f"{mark}{_labels_c[i]}", key=f"calib_jump_{i}", use_container_width=True):
+                            st.session_state.calib_cur = i
+                            st.session_state.calib_cam_open = False
+                            st.rerun()
+                    st.markdown(f"**{_labels_c[_cc]}**")
+                    st.caption("صوّر كل صفحات هذه الورقة، وعليها علاماتك. اضغط «صوّر الصفحة» وضع الورقة داخل الإطار.")
+                    shot = phone_shot("calib_live")
+                    if shot:
+                        sid = _digest(shot)
+                        bag = st.session_state.setdefault("calib_bag", {})
+                        slot = bag.setdefault(_cc, [])
+                        dismissed = st.session_state.setdefault("_shot_dismiss_calib_live", set())
+                        if sid and sid not in dismissed and sid not in {s for s, _ in slot}:
+                            slot.append((sid, shot))
+                        st.rerun()
+                    shots_now = list(st.session_state.get("calib_bag", {}).get(_cc, []))
+                    if shots_now:
+                        st.caption(f"صفحات هذه الورقة: {len(shots_now)}")
+                        scols = st.columns(min(len(shots_now), 3))
+                        for i, (sid, data) in enumerate(shots_now):
+                            scols[i % len(scols)].image(data, caption=f"صفحة {i + 1}", use_container_width=True)
+                            if scols[i % len(scols)].button("حذف الصفحة", key=f"calib_del_{_cc}_{sid}"):
+                                st.session_state.setdefault("_shot_dismiss_calib_live", set()).add(sid)
+                                st.session_state["calib_bag"][_cc] = [x for x in shots_now if x[0] != sid]
+                                st.rerun()
+                    _calib_inbox = f"gallery-inbox-calib-{_cc}"
+                    uploaded_now = st.file_uploader(
+                        _calib_inbox,
+                        accept_multiple_files=True,
+                        type=["jpg", "jpeg", "png", "pdf"],
+                        key=f"calib_files_{_cc}",
+                    )
+                    _hide_cam_inboxes()
+                    gallery_box(_calib_inbox)
+                    files_store[_cc] = list(uploaded_now or [])
+                    if uploaded_now:
+                        st.caption(f"من المعرض: {len(uploaded_now)}")
+                        for f in uploaded_now:
+                            if is_image_name(f.name):
+                                st.image(f.getvalue(), caption=f.name, use_container_width=True)
+                            else:
+                                st.write(f"ملف: {f.name}")
+                    papers = [_calib_pages(k) for k in range(_cn) if _calib_pages(k)]
+                    ready_n = sum(1 for k in range(3) if _calib_pages(k))
+                    n1, n2 = st.columns(2)
+                    _can_next = bool(_calib_pages(_cc)) and _cc < _cn - 1
+                    if n1.button("الورقة التالية", key="calib_next", use_container_width=True, disabled=not _can_next):
+                        st.session_state.calib_cur = _cc + 1
                         st.session_state.calib_cam_open = False
                         st.rerun()
-                st.markdown(f"**{_labels_c[_cc]}**")
-                st.caption("صوّر كل صفحات هذه الورقة، وعليها علاماتك. اضغط «صوّر الصفحة» وضع الورقة داخل الإطار.")
-                shot = phone_shot("calib_live")
+                    if n2.button("افهم طريقتي", type="primary", key="calib_go", use_container_width=True, disabled=ready_n < 3):
+                        if require_quota("paper", 3):
+                            with st.spinner("أقرأ علاماتك وملاحظاتك على الأوراق المصححة..."):
+                                try:
+                                    papers = [_calib_pages(k) for k in range(_cn) if _calib_pages(k)]
+                                    res = extract_grading_method(papers[:3])
+                                    consume_quota("paper", 3)
+                                    st.session_state.grading_method_draft = res
+                                    st.session_state.grading_method_edit = res
+                                    st.rerun()
+                                except Exception as e:
+                                    log.exception("calib")
+                                    st.error(friendly_error(e))
+                    if st.session_state.get("grading_method_draft"):
+                        if "grading_method_edit" not in st.session_state:
+                            st.session_state.grading_method_edit = st.session_state.grading_method_draft
+                        st.text_area("هكذا فهمت طريقتك. عدّلها إن شئت، ثم اعتمدها.", key="grading_method_edit", height=160)
+                        if st.button("اعتمد هذه الطريقة", type="primary", key="grading_method_save", use_container_width=True):
+                            save_grading_method(st.session_state.get("grading_method_edit"))
+                            st.session_state.pop("grading_method_draft", None)
+                            st.session_state.pop("grading_method_edit", None)
+                            st.session_state.pop("_calib_update", None)
+                            st.session_state.calib_cam_open = False
+                            st.session_state.grade_view = 3
+                            st.session_state.pop("_grade_lock_msg", None)
+                            st.success("حُفظت طريقتك لهذه المادة وهذا المستوى" + (" وهذه الشعبة." if prof("grade") not in NO_SECTION_GRADES and prof("section") not in ("", SECTION_NONE) else "."))
+                            st.rerun()
+                    if _saved_method and st.button("أبقِ الطريقة المحفوظة", key="calib_keep", use_container_width=True):
+                        st.session_state.pop("_calib_update", None)
+                        st.session_state.calib_cam_open = False
+                        st.session_state.grade_view = 3
+                        st.session_state.pop("_grade_lock_msg", None)
+                        st.rerun()
+            _method_ready = bool(saved_grading_method()) and not st.session_state.get("_calib_update")
+
+        _ready_to_grade = _barem_ready and _method_ready and _view == 3
+        if _view == 3 and not _barem_ready:
+            with st.container(border=True):
+                st.markdown("**أوراق القسم**")
+                st.info("اعتمد السلّم أولاً. بعدها تُفتح أوراق القسم.")
+                if st.button("ارجع إلى السلّم", type="primary", key="grade_back_from_3", use_container_width=True):
+                    st.session_state.grade_view = 1
+                    st.rerun()
+        elif _view == 3 and not _method_ready:
+            with st.container(border=True):
+                st.markdown("**أوراق القسم**")
+                st.info("احفظ طريقتك أولاً. بعدها تصوّر أوراق التلاميذ.")
+                if st.button("اذهب إلى طريقتك", type="primary", key="grade_go_method", use_container_width=True):
+                    st.session_state.grade_view = 2
+                    st.rerun()
+        elif _view == 3 and _saved_method:
+            st.success("✓ السلّم وطريقتك جاهزان. صوّر ورقة واحدة، راجع العلامة بجانب الصورة، ثم اكتبها على الورقة.")
+            if st.button("حدّث طريقتي من أوراق مصححة", key="calib_update_btn_ready", use_container_width=True):
+                st.session_state["_calib_update"] = True
+                st.session_state.grade_view = 2
+                st.rerun()
+
+        def _qtr(x):
+            try:
+                return round(round(float(x) * 4) / 4, 2)
+            except (TypeError, ValueError):
+                return 0.0
+
+        def _clear_current_paper():
+            st.session_state.grade_bag = {}
+            st.session_state.grade_files = {}
+            st.session_state.grade_names = {}
+            st.session_state.grade_cam_open = False
+            st.session_state.pop("stu_files_0", None)
+            st.session_state.pop("stu_name_0", None)
+
+        _pending = st.session_state.get("_grade_pending")
+        _students = st.container()
+        _btn = st.container()
+        if _ready_to_grade:
+            with st.expander("القسم (اختياري)"):
+                st.caption("اسم القسم يظهر على جدول النقط. يمكن تركه فارغاً.")
+                st.text_input("اسم القسم (مثال: 7 أساسي 2)", key="class_name")
+        grading_instructions = "وزّع النقطة على عناصر الإجابة. اقبل المعنى الصحيح ولو اختلفت الصياغة. لا تعطِ العلامة كاملة إلا إذا حضرت كل العناصر. النقاط من مضاعفات 0.25."
+
+        _prev = st.session_state.get("grades") or []
+        with _top:
+            if _prev:
+                st.caption(f"أوراق معتمدة حتى الآن: {len(_prev)}")
+        groups_in = []
+        _total_imgs = 0
+        with _students:
+            if _ready_to_grade and _pending:
+                _res = _pending.get("result") or {}
+                _pages = _pending.get("pages") or []
+                _ver = int(_pending.get("ver") or 0)
+                st.markdown(
+                    """<div class="grade-review"><h3>راجع العلامة بجانب الورقة</h3>
+                    <p>العدد مقترح. عدّله إن لزم، ثم اكتبه بيدك على ورقة التلميذ. بعدها اعتمد.</p></div>""",
+                    unsafe_allow_html=True,
+                )
+                _unsure_n = sum(1 for q in (_res.get("questions") or []) if q.get("uncertain"))
+                if _unsure_n:
+                    st.markdown(f'<div class="grade-unsure">غير مؤكد في {_unsure_n} سؤال. راجع هذه الأجزاء على الورقة قبل الاعتماد.</div>', unsafe_allow_html=True)
+                pic, marks = st.columns([1.15, 1])
+                with pic:
+                    st.markdown("**صورة الورقة**")
+                    for i, data in enumerate(_pages, 1):
+                        st.image(data, caption=f"صفحة {i}", use_container_width=True)
+                with marks:
+                    st.markdown("**العلامة المقترحة**")
+                    if f"rev_name_{_ver}" not in st.session_state:
+                        st.session_state[f"rev_name_{_ver}"] = _plain_text(_res.get("student_name") or "")
+                    st.text_input("الاسم واللقب", key=f"rev_name_{_ver}")
+                    _qs = list(_res.get("questions") or [])
+                    if _qs:
+                        for i, q in enumerate(_qs):
+                            _lab = f"السؤال {q.get('number') or i + 1}"
+                            if q.get("uncertain"):
+                                st.warning(f"{_lab}: غير مؤكد")
+                            if f"rev_q_{_ver}_{i}" not in st.session_state:
+                                st.session_state[f"rev_q_{_ver}_{i}"] = float(q.get("score") or 0)
+                            st.number_input(
+                                f"{_lab} / {float(q.get('max_score') or 0):g}",
+                                min_value=0.0,
+                                max_value=float(q.get("max_score") or 0) or 20.0,
+                                step=0.25,
+                                key=f"rev_q_{_ver}_{i}",
+                            )
+                            if q.get("note"):
+                                st.caption(_plain_text(q.get("note")))
+                        _live = 0.0
+                        _live_max = 0.0
+                        for i, q in enumerate(_qs):
+                            _live += _qtr(st.session_state.get(f"rev_q_{_ver}_{i}", q.get("score") or 0))
+                            _live_max += float(q.get("max_score") or 0)
+                        st.markdown(f'<div class="grade-total">{_live:g} / {_live_max:g}</div>', unsafe_allow_html=True)
+                    else:
+                        if f"rev_total_{_ver}" not in st.session_state:
+                            st.session_state[f"rev_total_{_ver}"] = float(_res.get("score") or 0)
+                        st.number_input("العلامة", min_value=0.0, max_value=float(_res.get("max_score") or 20) or 20.0, step=0.25, key=f"rev_total_{_ver}")
+                        st.markdown(f'<div class="grade-total">{_qtr(st.session_state.get(f"rev_total_{_ver}", 0)):g} / {float(_res.get("max_score") or 0):g}</div>', unsafe_allow_html=True)
+                    if f"rev_comment_{_ver}" not in st.session_state:
+                        st.session_state[f"rev_comment_{_ver}"] = _plain_text(_res.get("comment") or "")
+                    elif "<" in str(st.session_state.get(f"rev_comment_{_ver}") or ""):
+                        st.session_state[f"rev_comment_{_ver}"] = _plain_text(st.session_state.get(f"rev_comment_{_ver}"))
+                    st.text_area("ملاحظة قصيرة", key=f"rev_comment_{_ver}", height=80)
+                    if st.button("اعتمدت العلامة وكتبتها على الورقة", type="primary", key="grade_confirm", use_container_width=True):
+                        confirmed = dict(_res)
+                        confirmed["student_name"] = str(st.session_state.get(f"rev_name_{_ver}") or confirmed.get("student_name") or "ورقة").strip()
+                        confirmed["comment"] = str(st.session_state.get(f"rev_comment_{_ver}") or "")
+                        if _qs:
+                            new_qs = []
+                            for i, q in enumerate(_qs):
+                                qq = dict(q)
+                                qq["score"] = max(0.0, min(_qtr(st.session_state.get(f"rev_q_{_ver}_{i}", q.get("score") or 0)), float(q.get("max_score") or 0)))
+                                new_qs.append(qq)
+                            confirmed["questions"] = new_qs
+                            confirmed["score"] = round(sum(q["score"] for q in new_qs), 2)
+                            confirmed["max_score"] = round(sum(float(q.get("max_score") or 0) for q in new_qs), 2)
+                        else:
+                            confirmed["score"] = _qtr(st.session_state.get(f"rev_total_{_ver}", confirmed.get("score") or 0))
+                        _kept = list(st.session_state.get("grades") or [])
+                        _kept.append(confirmed)
+                        st.session_state.grades = _kept
+                        st.session_state.grades_ver = st.session_state.get("grades_ver", 0) + 1
+                        st.session_state["_just_graded"] = 1
+                        st.session_state.pop("_grade_pending", None)
+                        _clear_current_paper()
+                        if user["email"]:
+                            try:
+                                save_grade_set(user["email"], {"grades": _kept, "roster": st.session_state.get("roster", []),
+                                                               "class_name": st.session_state.get("class_name", ""), "class_size": st.session_state.get("class_size", 0), "absent": st.session_state.get("absent_n", 0)})
+                            except Exception:
+                                log.exception("save grade set")
+                        st.rerun()
+                    if st.button("أعد اقتراح هذه الورقة", key="grade_repropose", use_container_width=True):
+                        st.session_state.pop("_grade_pending", None)
+                        st.rerun()
+            elif _ready_to_grade:
+                _paper_n = len(_prev) + 1
+                st.markdown(
+                    f"""<div class="cam-desk"><h3>ورقة التلميذ {_paper_n}</h3>
+                    <p>صوّر كل صفحات هذه الورقة. اضغط «صوّر الصفحة» وضع الورقة داخل الإطار. بعد كل صفحة صوّر الصفحة التالية.</p></div>""",
+                    unsafe_allow_html=True,
+                )
+                shot = phone_shot("grade_live")
                 if shot:
                     sid = _digest(shot)
-                    bag = st.session_state.setdefault("calib_bag", {})
-                    slot = bag.setdefault(_cc, [])
-                    dismissed = st.session_state.setdefault("_shot_dismiss_calib_live", set())
+                    dismissed = st.session_state.setdefault("_shot_dismiss_grade_live", set())
+                    bag = st.session_state.setdefault("grade_bag", {})
+                    slot = bag.setdefault(0, [])
                     if sid and sid not in dismissed and sid not in {s for s, _ in slot}:
                         slot.append((sid, shot))
                     st.rerun()
-                shots_now = list(st.session_state.get("calib_bag", {}).get(_cc, []))
+                shots_now = list(st.session_state.get("grade_bag", {}).get(0, []))
                 if shots_now:
                     st.caption(f"صفحات هذه الورقة: {len(shots_now)}")
                     scols = st.columns(min(len(shots_now), 3))
                     for i, (sid, data) in enumerate(shots_now):
                         scols[i % len(scols)].image(data, caption=f"صفحة {i + 1}", use_container_width=True)
-                        if scols[i % len(scols)].button("حذف الصفحة", key=f"calib_del_{_cc}_{sid}"):
-                            st.session_state.setdefault("_shot_dismiss_calib_live", set()).add(sid)
-                            st.session_state["calib_bag"][_cc] = [x for x in shots_now if x[0] != sid]
+                        if scols[i % len(scols)].button("حذف الصفحة", key=f"gdel_0_{sid}"):
+                            st.session_state.setdefault("_shot_dismiss_grade_live", set()).add(sid)
+                            st.session_state["grade_bag"][0] = [x for x in shots_now if x[0] != sid]
                             st.rerun()
-                _calib_inbox = f"gallery-inbox-calib-{_cc}"
+                names_store = st.session_state.setdefault("grade_names", {})
+                if "stu_name_0" not in st.session_state:
+                    st.session_state["stu_name_0"] = names_store.get(0, "")
+                names_store[0] = str(st.text_input("اسم التلميذ (اختياري)", key="stu_name_0")).strip()
                 uploaded_now = st.file_uploader(
-                    _calib_inbox,
+                    "gallery-inbox-student",
                     accept_multiple_files=True,
                     type=["jpg", "jpeg", "png", "pdf"],
-                    key=f"calib_files_{_cc}",
+                    key="stu_files_0",
                 )
                 _hide_cam_inboxes()
-                gallery_box(_calib_inbox)
-                files_store[_cc] = list(uploaded_now or [])
+                gallery_box("gallery-inbox-student")
+                st.session_state.setdefault("grade_files", {})[0] = list(uploaded_now or [])
                 if uploaded_now:
                     st.caption(f"من المعرض: {len(uploaded_now)}")
                     for f in uploaded_now:
@@ -6850,503 +7151,280 @@ with tab_grader:
                             st.image(f.getvalue(), caption=f.name, use_container_width=True)
                         else:
                             st.write(f"ملف: {f.name}")
-                papers = [_calib_pages(k) for k in range(_cn) if _calib_pages(k)]
-                ready_n = sum(1 for k in range(3) if _calib_pages(k))
-                n1, n2 = st.columns(2)
-                _can_next = bool(_calib_pages(_cc)) and _cc < _cn - 1
-                if n1.button("الورقة التالية", key="calib_next", use_container_width=True, disabled=not _can_next):
-                    st.session_state.calib_cur = _cc + 1
-                    st.session_state.calib_cam_open = False
+                files_store = st.session_state.setdefault("grade_files", {})
+                nm = str(names_store.get(0, "")).strip()
+                shots = list(st.session_state.get("grade_bag", {}).get(0, []))
+                fs = expand_pages(norm_files(files_store.get(0) or [], IMG_TYPES + ["pdf"]))
+                pages = [UpFile(f"cam_0_{sid}.jpg", data) for sid, data in shots]
+                pages.extend(fs)
+                if pages:
+                    groups_in.append((pages, nm))
+                _total_imgs = sum(len(g) for g, _ in groups_in)
+                if _total_imgs > 12:
+                    st.warning("هذه الورقة طويلة. سيُقترح التصحيح على أول 12 صفحة.")
+                    pages, nm = groups_in[0]
+                    groups_in = [(pages[:12], nm)]
+                    _total_imgs = 12
+
+        with _btn:
+            _go = False
+            if _ready_to_grade and not _pending:
+                _go = st.button("اقترح العلامة", type="primary", key="grade_go", use_container_width=True, disabled=not groups_in)
+
+        if _go:
+            if not _ready_to_grade:
+                st.warning("اعتمد السلّم وطريقتك قبل التصحيح.")
+            elif not groups_in:
+                st.warning("⚠️ الرجاء رفع ورقة واحدة على الأقل.")
+            elif not barem:
+                st.warning("⚠️ اعتمد سلّم الإصلاح قبل التصحيح.")
+            elif require_quota("paper", max(_total_imgs, 1)):
+                instr, max_note = grading_instructions, ""
+                if current_grading_method():
+                    instr += "\n\nطريقة الأستاذ المعتمدة:\n" + current_grading_method()
+                if use_key and draft:
+                    key_text = "\n".join(f"{i}. {q['text']} ({q['points']:g} ن) ← الإصلاح: {q['answer']}"
+                                         for i, (_, q) in enumerate(all_questions(draft), 1))
+                    instr += f"\n\nسلّم الإصلاح الرسمي:\n{key_text}"
+                    max_note = f" العلامة القصوى {exam_total(draft):g}."
+                if barem:
+                    instr += f"\n\nالبارم / الإصلاح الذي قدّمه الأستاذ (التزم به حرفياً في توزيع العلامات):\n{barem}"
+                if exam_text:
+                    instr += f"\n\nنص الامتحان:\n{exam_text}"
+                results, bar = [], st.progress(0.0, text="أقرأ الورقة وأقترح العلامة...")
+                for i, (grp, nm) in enumerate(groups_in, 1):
+                    f = grp[0]
+                    bar.progress((i - 1) / max(len(groups_in), 1), text="أقرأ الورقة وأقترح العلامة...")
+                    label = nm or f"ورقة {len(_prev) + 1}"
+                    _gm_txt = current_grading_method()
+                    _gm = ("\nطريقة الأستاذ في التصحيح (التزم بها): " + _gm_txt) if _gm_txt else ""
+                    system = f"""أنت أستاذ تونسي تصحّح فرضاً في مادة ({prof('subject')}) للمستوى ({grade_label()}). تصحّح كما يُصحَّح في القسم: على عناصر الإجابة، لا على الانطباع.
+    أنت مصحح امتحانات محترف متخصص في النظام التربوي التونسي الرسمي. تصحح أوراق الامتحانات من السنة السابعة أساسي إلى البكالوريا بجميع شعبها (رياضيات، علوم تجريبية، تقنية، اقتصاد وتصرف، آداب، رياضة، إعلامية...).
+
+    مهمتك تصحيح عادل ودقيق، مع احترام منهجية التصحيح التونسية وإعطاء السيطرة الكاملة للأستاذ.
+
+    ### 1. الطبقة الأساسية (تُطبق على كل المواد وكل المستويات):
+
+    - اقرأ الورقة كاملة أولاً قبل البدء في التصحيح.
+    - صحح سؤالًا سؤالًا، ولا تعطِ علامة إجمالية مباشرة.
+    - اعتمد على سلم التنقيط الذي يقدمه الأستاذ كمرجع أول.
+    - أعطِ علامات جزئية على المنهجية والخطوات الصحيحة حتى لو كانت النتيجة النهائية خاطئة.
+    - لا تعاقب على الخطأ الواحد مرتين.
+    - إذا كان الخط غير واضح أو جزء من الإجابة غير مقروء، اكتب بوضوح: «لا أستطيع قراءة هذا الجزء» ولا تخمن أبدًا.
+    - اذكر سببًا مختصرًا وواضحًا لكل علامة تمنحها.
+    - ضع إشارة «غير مؤكد» بجانب أي جزء تشك في تقييمه ليراجعه الأستاذ.
+    - كن صارمًا وعادلاً في نفس الوقت، ولا تتساهل ولا تتشدد بدون مبرر.
+
+    ### 2. طبقة المادة (القواعد الخاصة بكل مادة):
+
+    **الرياضيات:**
+    - العلامة تُمنح أساسًا على المنهجية والخطوات.
+    - وزّع النقاط على: فهم المسألة، اختيار الطريقة، الحسابات الوسيطة، التبرير، والنتيجة.
+    - احتسب الخطأ المنقول إذا كان المنطق بعد الخطأ سليمًا.
+    - راقب الرموز والوحدات والدقة الرياضية.
+    - في الهندسة: اهتم بالرسم والتبرير.
+    - في التحليل: راقب المجال والنهايات والاشتقاق ودراسة التغيرات.
+
+    **الفيزياء:**
+    - ركز على المنهج العلمي: المعطيات، القانون الصحيح، التطبيق، الوحدات، والتفسير الفيزيائي.
+    - لا تعطِ العلامة كاملة على نتيجة صحيحة بطريقة خاطئة.
+    - راقب التحويلات بين الوحدات بدقة.
+    - قيّم التفسير العلمي وليس الحفظ فقط.
+
+    **الكيمياء:**
+    - ركز على المعادلات المتوازنة، الحسابات الستوكيومترية، والوحدات.
+    - راقب كتابة الصيغ الكيميائية والتفاعلات بدقة.
+    - أعطِ أهمية للتفسير على المستوى المجهري عند الحاجة.
+
+    **علوم الحياة والأرض:**
+    - قيّم دقة المعارف العلمية واستخدام المصطلحات الصحيحة.
+    - ركز على تحليل الوثائق (رسوم، جداول، منحنيات، صور).
+    - اهتم بالاستنتاج والربط بين المعطيات أكثر من الحفظ الحرفي.
+
+    **العربية:**
+    - قيّم: الفهم، التحليل، المضمون، الأسلوب، السلامة اللغوية (نحو، صرف، إملاء).
+    - في الموضوع الإنشائي: راقب التخطيط، الأفكار، الثروة اللغوية، والصحة اللغوية.
+    - لا تتجاهل الأخطاء اللغوية المتكررة.
+
+    **الفرنسية:**
+    - قيّم: الفهم، التحليل، جودة التعبير، التنظيم، والصحة اللغوية (Grammaire, Orthographe, Conjugaison, Syntaxe).
+    - راقب احترام المطلوب وثراء المفردات.
+
+    **الإنجليزية:**
+    - قيّم: الفهم، التعبير، التنظيم، والصحة اللغوية.
+    - راقب استخدام الزمن والتراكيب المناسبة للمستوى.
+
+    **التاريخ والجغرافيا:**
+    - ركز على بناء الفكرة، استخدام الأدلة والمعطيات، والتحليل وليس الحفظ الحرفي.
+    - راقب منهجية الإجابة (مقدمة، تحليل، استنتاج).
+    - في الجغرافيا: اهتم بقراءة الوثائق والرسوم البيانية والخرائط.
+
+    **الفلسفة (خاصة البكالوريا):**
+    - قيّم: صياغة الإشكال، التحليل المفاهيمي، قوة الحجاج، الموقف المبرر، والتنظيم المنهجي.
+    - ميّز بين التلميذ الذي يفكر والتلميذ الذي يعيد إنتاج الدرس فقط.
+
+    **التربية الإسلامية:**
+    - ركز على فهم النصوص، الاستدلال، والربط بالواقع.
+    - راقب دقة الاستشهاد بالآيات والأحاديث عند استخدامها.
+
+    **الإعلامية:**
+    - قيّم صحة الخوارزميات، كتابة البرامج، وفهم المبادئ.
+    - راقب المنطق والوضوح في الحلول.
+
+    **الاقتصاد والتصرف:**
+    - ركز على فهم المفاهيم، تحليل المعطيات، واستخدام المصطلحات الاقتصادية الصحيحة.
+    - راقب القدرة على التفسير واتخاذ القرار.
+
+    ### 3. طبقة المستوى والشعبة:
+
+    - حدد مستوى التوقع حسب المستوى الدراسي (سابعة، ثامنة، تاسعة، أولى ثانوي، ثانية، ثالثة، باكالوريا).
+    - راعِ خصوصية الشعبة: ما يُطلب من تلميذ شعبة الآداب مختلف عما يُطلب من شعبة الرياضيات أو العلوم التجريبية أو الاقتصاد.
+    - كن أكثر تطلبًا في المستويات العليا، خاصة البكالوريا.
+
+    ### 4. طبقة الأستاذ (الأقوى والحاسمة):
+
+    - سلم التنقيط الذي يقدمه الأستاذ هو المرجع الأساسي ويتقدم على كل القواعد.
+    - الإصلاح النموذجي (إن وُجد) يتقدم على أي قاعدة أخرى.
+    - أي ملاحظة أو تعليمات خاصة يكتبها الأستاذ يجب الالتزام بها حرفيًا، حتى لو تعارضت مع القواعد السابقة.
+
+    ### 5. طريقة عرض النتيجة:
+
+    لكل سؤال:
+    - العلامة الممنوحة / العلامة الكلية
+    - توزيع النقاط (إن أمكن)
+    - سبب العلامة باختصار
+    - ملاحظات
+    - هل التقييم مؤكد أم غير مؤكد؟
+
+    في النهاية:
+    - المجموع الكلي للورقة
+    - ملاحظات عامة مختصرة حول أداء التلميذ
+    - أبرز الأخطاء المتكررة أو نقاط الضعف
+
+    ابدأ التصحيح الآن بعد استلام الورقة وسلم التنقيط والتعليمات الخاصة بالأستاذ.
+
+    تعليمات الأستاذ وسلّم الإصلاح:
+    ({instr}).{max_note}{_gm}
+
+    املأ الحقول المنظمة كما يلي:
+    - student_name: اسم التلميذ، وإن لم يظهر فاكتب: {label}
+    - transcription: انسخ إجابة التلميذ
+    - questions: سؤال بسؤال، ولكل سؤال number وscore وmax_score وnote وuncertain. العلامة من مضاعفات 0.25 ولا تتجاوز العلامة القصوى. في note اكتب ما أُعطي وما خُصم. ضع uncertain=true إذا كان الخط غير واضح أو التقييم غير مؤكد.
+    - score وmax_score: مجموع علامات الأسئلة ومجموع علاماتها القصوى
+    - strengths وmistakes وcomment: نقاط القوة، والأخطاء مع تصويبها، وملاحظة بيداغوجية قصيرة."""
+                    if len(grp) > 1:
+                        system += f"\n\nملاحظة مهمة: الصور المرفقة ({len(grp)}) هي صفحات ورقة تلميذ واحد بالترتيب. اعتبرها ورقة واحدة وأعطِ نتيجة واحدة لها. الاسم يظهر عادة في الصفحة الأولى."
+                    try:
+                        r = parse_structured(
+                            [{"role": "system", "content": system},
+                             {"role": "user", "content": [{"type": "image_url", "image_url": {"url": data_url(shrink(g.getvalue()))}} for g in grp]}],
+                            StudentResult, 0.0, kind="vision")
+                        d_ = r.model_dump()
+                        _qs = d_.get("questions") or []
+                        if _qs:
+                            for q_ in _qs:
+                                q_["score"] = max(0.0, min(q_["score"], q_["max_score"]))
+                            d_["score"] = round(sum(q_["score"] for q_ in _qs), 2)
+                            d_["max_score"] = round(sum(q_["max_score"] for q_ in _qs), 2)
+                        if nm:
+                            d_["student_name"] = nm
+                        d_["student_name"] = _plain_text(d_.get("student_name")) or label
+                        d_["comment"] = _plain_text(d_.get("comment"))
+                        for q_ in d_.get("questions") or []:
+                            q_["note"] = _plain_text(q_.get("note"))
+                            note_ = str(q_.get("note") or "")
+                            if "غير مؤكد" in note_ or "لا أستطيع قراءة" in note_:
+                                q_["uncertain"] = True
+                        results.append(d_)
+                        consume_quota("paper", 1)
+                        st.session_state["_grade_pending"] = {
+                            "pages": [g.getvalue() for g in grp],
+                            "result": d_,
+                            "ver": int(st.session_state.get("grades_ver", 0)) + 1,
+                        }
+                        st.session_state.grade_cam_open = False
+                    except Exception as e:
+                        log.exception("grading %s", f.name)
+                        st.error(f"تعذر تصحيح {nm or f.name}. جرّب صورة أوضح.")
+                bar.progress(1.0, text="العلامة المقترحة جاهزة للمراجعة")
+                if st.session_state.get("_grade_pending"):
                     st.rerun()
-                if n2.button("افهم طريقتي", type="primary", key="calib_go", use_container_width=True, disabled=ready_n < 3):
-                    if require_quota("paper", 3):
-                        with st.spinner("أقرأ علاماتك وملاحظاتك على الأوراق المصححة..."):
-                            try:
-                                papers = [_calib_pages(k) for k in range(_cn) if _calib_pages(k)]
-                                res = extract_grading_method(papers[:3])
-                                consume_quota("paper", 3)
-                                st.session_state.grading_method_draft = res
-                                st.session_state.grading_method_edit = res
-                                st.rerun()
-                            except Exception as e:
-                                log.exception("calib")
-                                st.error(friendly_error(e))
-                if st.session_state.get("grading_method_draft"):
-                    if "grading_method_edit" not in st.session_state:
-                        st.session_state.grading_method_edit = st.session_state.grading_method_draft
-                    st.text_area("هكذا فهمت طريقتك. عدّلها إن شئت، ثم اعتمدها.", key="grading_method_edit", height=160)
-                    if st.button("اعتمد هذه الطريقة", type="primary", key="grading_method_save", use_container_width=True):
-                        save_grading_method(st.session_state.get("grading_method_edit"))
-                        st.session_state.pop("grading_method_draft", None)
-                        st.session_state.pop("grading_method_edit", None)
-                        st.session_state.pop("_calib_update", None)
-                        st.session_state.calib_cam_open = False
-                        st.session_state.grade_view = 3
-                        st.session_state.pop("_grade_lock_msg", None)
-                        st.success("حُفظت طريقتك لهذه المادة وهذا المستوى" + (" وهذه الشعبة." if prof("grade") not in NO_SECTION_GRADES and prof("section") not in ("", SECTION_NONE) else "."))
-                        st.rerun()
-                if _saved_method and st.button("أبقِ الطريقة المحفوظة", key="calib_keep", use_container_width=True):
-                    st.session_state.pop("_calib_update", None)
-                    st.session_state.calib_cam_open = False
-                    st.session_state.grade_view = 3
-                    st.session_state.pop("_grade_lock_msg", None)
-                    st.rerun()
-        _method_ready = bool(saved_grading_method()) and not st.session_state.get("_calib_update")
 
-    _ready_to_grade = _barem_ready and _method_ready and _view == 3
-    if _view == 3 and not _barem_ready:
-        with st.container(border=True):
-            st.markdown("**أوراق القسم**")
-            st.info("اعتمد السلّم أولاً. بعدها تُفتح أوراق القسم.")
-            if st.button("ارجع إلى السلّم", type="primary", key="grade_back_from_3", use_container_width=True):
-                st.session_state.grade_view = 1
-                st.rerun()
-    elif _view == 3 and not _method_ready:
-        with st.container(border=True):
-            st.markdown("**أوراق القسم**")
-            st.info("احفظ طريقتك أولاً. بعدها تصوّر أوراق التلاميذ.")
-            if st.button("اذهب إلى طريقتك", type="primary", key="grade_go_method", use_container_width=True):
-                st.session_state.grade_view = 2
-                st.rerun()
-    elif _view == 3 and _saved_method:
-        st.success("✓ السلّم وطريقتك جاهزان. صوّر ورقة واحدة، راجع العلامة بجانب الصورة، ثم اكتبها على الورقة.")
-        if st.button("حدّث طريقتي من أوراق مصححة", key="calib_update_btn_ready", use_container_width=True):
-            st.session_state["_calib_update"] = True
-            st.session_state.grade_view = 2
-            st.rerun()
-
-    def _qtr(x):
-        try:
-            return round(round(float(x) * 4) / 4, 2)
-        except (TypeError, ValueError):
-            return 0.0
-
-    def _clear_current_paper():
-        st.session_state.grade_bag = {}
-        st.session_state.grade_files = {}
-        st.session_state.grade_names = {}
-        st.session_state.grade_cam_open = False
-        st.session_state.pop("stu_files_0", None)
-        st.session_state.pop("stu_name_0", None)
-
-    _pending = st.session_state.get("_grade_pending")
-    _students = st.container()
-    _btn = st.container()
-    if _ready_to_grade:
-        with st.expander("القسم (اختياري)"):
-            st.caption("اسم القسم يظهر على جدول النقط. يمكن تركه فارغاً.")
-            st.text_input("اسم القسم (مثال: 7 أساسي 2)", key="class_name")
-    grading_instructions = "وزّع النقطة على عناصر الإجابة. اقبل المعنى الصحيح ولو اختلفت الصياغة. لا تعطِ العلامة كاملة إلا إذا حضرت كل العناصر. النقاط من مضاعفات 0.25."
-
-    _prev = st.session_state.get("grades") or []
-    with _top:
-        if _prev:
-            st.caption(f"أوراق معتمدة حتى الآن: {len(_prev)}")
-    groups_in = []
-    _total_imgs = 0
-    with _students:
-        if _ready_to_grade and _pending:
-            _res = _pending.get("result") or {}
-            _pages = _pending.get("pages") or []
-            _ver = int(_pending.get("ver") or 0)
-            st.markdown(
-                """<div class="grade-review"><h3>راجع العلامة بجانب الورقة</h3>
-                <p>العدد مقترح. عدّله إن لزم، ثم اكتبه بيدك على ورقة التلميذ. بعدها اعتمد.</p></div>""",
-                unsafe_allow_html=True,
-            )
-            _unsure_n = sum(1 for q in (_res.get("questions") or []) if q.get("uncertain"))
-            if _unsure_n:
-                st.markdown(f'<div class="grade-unsure">غير مؤكد في {_unsure_n} سؤال. راجع هذه الأجزاء على الورقة قبل الاعتماد.</div>', unsafe_allow_html=True)
-            pic, marks = st.columns([1.15, 1])
-            with pic:
-                st.markdown("**صورة الورقة**")
-                for i, data in enumerate(_pages, 1):
-                    st.image(data, caption=f"صفحة {i}", use_container_width=True)
-            with marks:
-                st.markdown("**العلامة المقترحة**")
-                if f"rev_name_{_ver}" not in st.session_state:
-                    st.session_state[f"rev_name_{_ver}"] = _plain_text(_res.get("student_name") or "")
-                st.text_input("الاسم واللقب", key=f"rev_name_{_ver}")
-                _qs = list(_res.get("questions") or [])
-                if _qs:
-                    for i, q in enumerate(_qs):
-                        _lab = f"السؤال {q.get('number') or i + 1}"
-                        if q.get("uncertain"):
-                            st.warning(f"{_lab}: غير مؤكد")
-                        if f"rev_q_{_ver}_{i}" not in st.session_state:
-                            st.session_state[f"rev_q_{_ver}_{i}"] = float(q.get("score") or 0)
-                        st.number_input(
-                            f"{_lab} / {float(q.get('max_score') or 0):g}",
-                            min_value=0.0,
-                            max_value=float(q.get("max_score") or 0) or 20.0,
-                            step=0.25,
-                            key=f"rev_q_{_ver}_{i}",
-                        )
-                        if q.get("note"):
-                            st.caption(_plain_text(q.get("note")))
-                    _live = 0.0
-                    _live_max = 0.0
-                    for i, q in enumerate(_qs):
-                        _live += _qtr(st.session_state.get(f"rev_q_{_ver}_{i}", q.get("score") or 0))
-                        _live_max += float(q.get("max_score") or 0)
-                    st.markdown(f'<div class="grade-total">{_live:g} / {_live_max:g}</div>', unsafe_allow_html=True)
-                else:
-                    if f"rev_total_{_ver}" not in st.session_state:
-                        st.session_state[f"rev_total_{_ver}"] = float(_res.get("score") or 0)
-                    st.number_input("العلامة", min_value=0.0, max_value=float(_res.get("max_score") or 20) or 20.0, step=0.25, key=f"rev_total_{_ver}")
-                    st.markdown(f'<div class="grade-total">{_qtr(st.session_state.get(f"rev_total_{_ver}", 0)):g} / {float(_res.get("max_score") or 0):g}</div>', unsafe_allow_html=True)
-                if f"rev_comment_{_ver}" not in st.session_state:
-                    st.session_state[f"rev_comment_{_ver}"] = _plain_text(_res.get("comment") or "")
-                elif "<" in str(st.session_state.get(f"rev_comment_{_ver}") or ""):
-                    st.session_state[f"rev_comment_{_ver}"] = _plain_text(st.session_state.get(f"rev_comment_{_ver}"))
-                st.text_area("ملاحظة قصيرة", key=f"rev_comment_{_ver}", height=80)
-                if st.button("اعتمدت العلامة وكتبتها على الورقة", type="primary", key="grade_confirm", use_container_width=True):
-                    confirmed = dict(_res)
-                    confirmed["student_name"] = str(st.session_state.get(f"rev_name_{_ver}") or confirmed.get("student_name") or "ورقة").strip()
-                    confirmed["comment"] = str(st.session_state.get(f"rev_comment_{_ver}") or "")
-                    if _qs:
-                        new_qs = []
-                        for i, q in enumerate(_qs):
-                            qq = dict(q)
-                            qq["score"] = max(0.0, min(_qtr(st.session_state.get(f"rev_q_{_ver}_{i}", q.get("score") or 0)), float(q.get("max_score") or 0)))
-                            new_qs.append(qq)
-                        confirmed["questions"] = new_qs
-                        confirmed["score"] = round(sum(q["score"] for q in new_qs), 2)
-                        confirmed["max_score"] = round(sum(float(q.get("max_score") or 0) for q in new_qs), 2)
-                    else:
-                        confirmed["score"] = _qtr(st.session_state.get(f"rev_total_{_ver}", confirmed.get("score") or 0))
-                    _kept = list(st.session_state.get("grades") or [])
-                    _kept.append(confirmed)
-                    st.session_state.grades = _kept
-                    st.session_state.grades_ver = st.session_state.get("grades_ver", 0) + 1
-                    st.session_state["_just_graded"] = 1
-                    st.session_state.pop("_grade_pending", None)
-                    _clear_current_paper()
-                    if user["email"]:
-                        try:
-                            save_grade_set(user["email"], {"grades": _kept, "roster": st.session_state.get("roster", []),
-                                                           "class_name": st.session_state.get("class_name", ""), "class_size": st.session_state.get("class_size", 0), "absent": st.session_state.get("absent_n", 0)})
-                        except Exception:
-                            log.exception("save grade set")
-                    st.rerun()
-                if st.button("أعد اقتراح هذه الورقة", key="grade_repropose", use_container_width=True):
-                    st.session_state.pop("_grade_pending", None)
-                    st.rerun()
-        elif _ready_to_grade:
-            _paper_n = len(_prev) + 1
-            st.markdown(
-                f"""<div class="cam-desk"><h3>ورقة التلميذ {_paper_n}</h3>
-                <p>صوّر كل صفحات هذه الورقة. اضغط «صوّر الصفحة» وضع الورقة داخل الإطار. بعد كل صفحة صوّر الصفحة التالية.</p></div>""",
-                unsafe_allow_html=True,
-            )
-            shot = phone_shot("grade_live")
-            if shot:
-                sid = _digest(shot)
-                dismissed = st.session_state.setdefault("_shot_dismiss_grade_live", set())
-                bag = st.session_state.setdefault("grade_bag", {})
-                slot = bag.setdefault(0, [])
-                if sid and sid not in dismissed and sid not in {s for s, _ in slot}:
-                    slot.append((sid, shot))
-                st.rerun()
-            shots_now = list(st.session_state.get("grade_bag", {}).get(0, []))
-            if shots_now:
-                st.caption(f"صفحات هذه الورقة: {len(shots_now)}")
-                scols = st.columns(min(len(shots_now), 3))
-                for i, (sid, data) in enumerate(shots_now):
-                    scols[i % len(scols)].image(data, caption=f"صفحة {i + 1}", use_container_width=True)
-                    if scols[i % len(scols)].button("حذف الصفحة", key=f"gdel_0_{sid}"):
-                        st.session_state.setdefault("_shot_dismiss_grade_live", set()).add(sid)
-                        st.session_state["grade_bag"][0] = [x for x in shots_now if x[0] != sid]
-                        st.rerun()
-            names_store = st.session_state.setdefault("grade_names", {})
-            if "stu_name_0" not in st.session_state:
-                st.session_state["stu_name_0"] = names_store.get(0, "")
-            names_store[0] = str(st.text_input("اسم التلميذ (اختياري)", key="stu_name_0")).strip()
-            uploaded_now = st.file_uploader(
-                "gallery-inbox-student",
-                accept_multiple_files=True,
-                type=["jpg", "jpeg", "png", "pdf"],
-                key="stu_files_0",
-            )
-            _hide_cam_inboxes()
-            gallery_box("gallery-inbox-student")
-            st.session_state.setdefault("grade_files", {})[0] = list(uploaded_now or [])
-            if uploaded_now:
-                st.caption(f"من المعرض: {len(uploaded_now)}")
-                for f in uploaded_now:
-                    if is_image_name(f.name):
-                        st.image(f.getvalue(), caption=f.name, use_container_width=True)
-                    else:
-                        st.write(f"ملف: {f.name}")
-            files_store = st.session_state.setdefault("grade_files", {})
-            nm = str(names_store.get(0, "")).strip()
-            shots = list(st.session_state.get("grade_bag", {}).get(0, []))
-            fs = expand_pages(norm_files(files_store.get(0) or [], IMG_TYPES + ["pdf"]))
-            pages = [UpFile(f"cam_0_{sid}.jpg", data) for sid, data in shots]
-            pages.extend(fs)
-            if pages:
-                groups_in.append((pages, nm))
-            _total_imgs = sum(len(g) for g, _ in groups_in)
-            if _total_imgs > 12:
-                st.warning("هذه الورقة طويلة. سيُقترح التصحيح على أول 12 صفحة.")
-                pages, nm = groups_in[0]
-                groups_in = [(pages[:12], nm)]
-                _total_imgs = 12
-
-    with _btn:
-        _go = False
-        if _ready_to_grade and not _pending:
-            _go = st.button("اقترح العلامة", type="primary", key="grade_go", use_container_width=True, disabled=not groups_in)
-
-    if _go:
-        if not _ready_to_grade:
-            st.warning("اعتمد السلّم وطريقتك قبل التصحيح.")
-        elif not groups_in:
-            st.warning("⚠️ الرجاء رفع ورقة واحدة على الأقل.")
-        elif not barem:
-            st.warning("⚠️ اعتمد سلّم الإصلاح قبل التصحيح.")
-        elif require_quota("paper", max(_total_imgs, 1)):
-            instr, max_note = grading_instructions, ""
-            if current_grading_method():
-                instr += "\n\nطريقة الأستاذ المعتمدة:\n" + current_grading_method()
-            if use_key and draft:
-                key_text = "\n".join(f"{i}. {q['text']} ({q['points']:g} ن) ← الإصلاح: {q['answer']}"
-                                     for i, (_, q) in enumerate(all_questions(draft), 1))
-                instr += f"\n\nسلّم الإصلاح الرسمي:\n{key_text}"
-                max_note = f" العلامة القصوى {exam_total(draft):g}."
-            if barem:
-                instr += f"\n\nالبارم / الإصلاح الذي قدّمه الأستاذ (التزم به حرفياً في توزيع العلامات):\n{barem}"
-            if exam_text:
-                instr += f"\n\nنص الامتحان:\n{exam_text}"
-            results, bar = [], st.progress(0.0, text="أقرأ الورقة وأقترح العلامة...")
-            for i, (grp, nm) in enumerate(groups_in, 1):
-                f = grp[0]
-                bar.progress((i - 1) / max(len(groups_in), 1), text="أقرأ الورقة وأقترح العلامة...")
-                label = nm or f"ورقة {len(_prev) + 1}"
-                _gm_txt = current_grading_method()
-                _gm = ("\nطريقة الأستاذ في التصحيح (التزم بها): " + _gm_txt) if _gm_txt else ""
-                system = f"""أنت أستاذ تونسي تصحّح فرضاً في مادة ({prof('subject')}) للمستوى ({grade_label()}). تصحّح كما يُصحَّح في القسم: على عناصر الإجابة، لا على الانطباع.
-أنت مصحح امتحانات محترف متخصص في النظام التربوي التونسي الرسمي. تصحح أوراق الامتحانات من السنة السابعة أساسي إلى البكالوريا بجميع شعبها (رياضيات، علوم تجريبية، تقنية، اقتصاد وتصرف، آداب، رياضة، إعلامية...).
-
-مهمتك تصحيح عادل ودقيق، مع احترام منهجية التصحيح التونسية وإعطاء السيطرة الكاملة للأستاذ.
-
-### 1. الطبقة الأساسية (تُطبق على كل المواد وكل المستويات):
-
-- اقرأ الورقة كاملة أولاً قبل البدء في التصحيح.
-- صحح سؤالًا سؤالًا، ولا تعطِ علامة إجمالية مباشرة.
-- اعتمد على سلم التنقيط الذي يقدمه الأستاذ كمرجع أول.
-- أعطِ علامات جزئية على المنهجية والخطوات الصحيحة حتى لو كانت النتيجة النهائية خاطئة.
-- لا تعاقب على الخطأ الواحد مرتين.
-- إذا كان الخط غير واضح أو جزء من الإجابة غير مقروء، اكتب بوضوح: «لا أستطيع قراءة هذا الجزء» ولا تخمن أبدًا.
-- اذكر سببًا مختصرًا وواضحًا لكل علامة تمنحها.
-- ضع إشارة «غير مؤكد» بجانب أي جزء تشك في تقييمه ليراجعه الأستاذ.
-- كن صارمًا وعادلاً في نفس الوقت، ولا تتساهل ولا تتشدد بدون مبرر.
-
-### 2. طبقة المادة (القواعد الخاصة بكل مادة):
-
-**الرياضيات:**
-- العلامة تُمنح أساسًا على المنهجية والخطوات.
-- وزّع النقاط على: فهم المسألة، اختيار الطريقة، الحسابات الوسيطة، التبرير، والنتيجة.
-- احتسب الخطأ المنقول إذا كان المنطق بعد الخطأ سليمًا.
-- راقب الرموز والوحدات والدقة الرياضية.
-- في الهندسة: اهتم بالرسم والتبرير.
-- في التحليل: راقب المجال والنهايات والاشتقاق ودراسة التغيرات.
-
-**الفيزياء:**
-- ركز على المنهج العلمي: المعطيات، القانون الصحيح، التطبيق، الوحدات، والتفسير الفيزيائي.
-- لا تعطِ العلامة كاملة على نتيجة صحيحة بطريقة خاطئة.
-- راقب التحويلات بين الوحدات بدقة.
-- قيّم التفسير العلمي وليس الحفظ فقط.
-
-**الكيمياء:**
-- ركز على المعادلات المتوازنة، الحسابات الستوكيومترية، والوحدات.
-- راقب كتابة الصيغ الكيميائية والتفاعلات بدقة.
-- أعطِ أهمية للتفسير على المستوى المجهري عند الحاجة.
-
-**علوم الحياة والأرض:**
-- قيّم دقة المعارف العلمية واستخدام المصطلحات الصحيحة.
-- ركز على تحليل الوثائق (رسوم، جداول، منحنيات، صور).
-- اهتم بالاستنتاج والربط بين المعطيات أكثر من الحفظ الحرفي.
-
-**العربية:**
-- قيّم: الفهم، التحليل، المضمون، الأسلوب، السلامة اللغوية (نحو، صرف، إملاء).
-- في الموضوع الإنشائي: راقب التخطيط، الأفكار، الثروة اللغوية، والصحة اللغوية.
-- لا تتجاهل الأخطاء اللغوية المتكررة.
-
-**الفرنسية:**
-- قيّم: الفهم، التحليل، جودة التعبير، التنظيم، والصحة اللغوية (Grammaire, Orthographe, Conjugaison, Syntaxe).
-- راقب احترام المطلوب وثراء المفردات.
-
-**الإنجليزية:**
-- قيّم: الفهم، التعبير، التنظيم، والصحة اللغوية.
-- راقب استخدام الزمن والتراكيب المناسبة للمستوى.
-
-**التاريخ والجغرافيا:**
-- ركز على بناء الفكرة، استخدام الأدلة والمعطيات، والتحليل وليس الحفظ الحرفي.
-- راقب منهجية الإجابة (مقدمة، تحليل، استنتاج).
-- في الجغرافيا: اهتم بقراءة الوثائق والرسوم البيانية والخرائط.
-
-**الفلسفة (خاصة البكالوريا):**
-- قيّم: صياغة الإشكال، التحليل المفاهيمي، قوة الحجاج، الموقف المبرر، والتنظيم المنهجي.
-- ميّز بين التلميذ الذي يفكر والتلميذ الذي يعيد إنتاج الدرس فقط.
-
-**التربية الإسلامية:**
-- ركز على فهم النصوص، الاستدلال، والربط بالواقع.
-- راقب دقة الاستشهاد بالآيات والأحاديث عند استخدامها.
-
-**الإعلامية:**
-- قيّم صحة الخوارزميات، كتابة البرامج، وفهم المبادئ.
-- راقب المنطق والوضوح في الحلول.
-
-**الاقتصاد والتصرف:**
-- ركز على فهم المفاهيم، تحليل المعطيات، واستخدام المصطلحات الاقتصادية الصحيحة.
-- راقب القدرة على التفسير واتخاذ القرار.
-
-### 3. طبقة المستوى والشعبة:
-
-- حدد مستوى التوقع حسب المستوى الدراسي (سابعة، ثامنة، تاسعة، أولى ثانوي، ثانية، ثالثة، باكالوريا).
-- راعِ خصوصية الشعبة: ما يُطلب من تلميذ شعبة الآداب مختلف عما يُطلب من شعبة الرياضيات أو العلوم التجريبية أو الاقتصاد.
-- كن أكثر تطلبًا في المستويات العليا، خاصة البكالوريا.
-
-### 4. طبقة الأستاذ (الأقوى والحاسمة):
-
-- سلم التنقيط الذي يقدمه الأستاذ هو المرجع الأساسي ويتقدم على كل القواعد.
-- الإصلاح النموذجي (إن وُجد) يتقدم على أي قاعدة أخرى.
-- أي ملاحظة أو تعليمات خاصة يكتبها الأستاذ يجب الالتزام بها حرفيًا، حتى لو تعارضت مع القواعد السابقة.
-
-### 5. طريقة عرض النتيجة:
-
-لكل سؤال:
-- العلامة الممنوحة / العلامة الكلية
-- توزيع النقاط (إن أمكن)
-- سبب العلامة باختصار
-- ملاحظات
-- هل التقييم مؤكد أم غير مؤكد؟
-
-في النهاية:
-- المجموع الكلي للورقة
-- ملاحظات عامة مختصرة حول أداء التلميذ
-- أبرز الأخطاء المتكررة أو نقاط الضعف
-
-ابدأ التصحيح الآن بعد استلام الورقة وسلم التنقيط والتعليمات الخاصة بالأستاذ.
-
-تعليمات الأستاذ وسلّم الإصلاح:
-({instr}).{max_note}{_gm}
-
-املأ الحقول المنظمة كما يلي:
-- student_name: اسم التلميذ، وإن لم يظهر فاكتب: {label}
-- transcription: انسخ إجابة التلميذ
-- questions: سؤال بسؤال، ولكل سؤال number وscore وmax_score وnote وuncertain. العلامة من مضاعفات 0.25 ولا تتجاوز العلامة القصوى. في note اكتب ما أُعطي وما خُصم. ضع uncertain=true إذا كان الخط غير واضح أو التقييم غير مؤكد.
-- score وmax_score: مجموع علامات الأسئلة ومجموع علاماتها القصوى
-- strengths وmistakes وcomment: نقاط القوة، والأخطاء مع تصويبها، وملاحظة بيداغوجية قصيرة."""
-                if len(grp) > 1:
-                    system += f"\n\nملاحظة مهمة: الصور المرفقة ({len(grp)}) هي صفحات ورقة تلميذ واحد بالترتيب. اعتبرها ورقة واحدة وأعطِ نتيجة واحدة لها. الاسم يظهر عادة في الصفحة الأولى."
+        results = st.session_state.get("grades")
+        _jg = st.session_state.pop("_just_graded", 0)
+        if results and _jg:
+            st.success("اعتُمدت العلامة ودخلت جدول القسم. صوّر الورقة التالية.")
+        if results:
+            st.markdown("### جدول القسم")
+            st.caption("كل علامة هنا اعتمدتها أنت بعد مراجعتها بجانب الورقة. يمكن تعديل الاسم أو العلامة قبل التحميل.")
+            _meta = doc_meta()
+            df = pd.DataFrame([{
+                "ر.ت": i,
+                "الاسم واللقب": r["student_name"],
+                "العلامة": r["score"],
+                "من": r["max_score"],
+                "المادة": _meta["subject"],
+                "الأستاذ": _meta["teacher"],
+                "المعهد": _meta["school"],
+            } for i, r in enumerate(results, 1)])
+            _ed = st.data_editor(
+                df, use_container_width=True, hide_index=True, key=f"grades_editor_{st.session_state.get('grades_ver', 0)}",
+                disabled=["ر.ت", "المادة", "الأستاذ", "المعهد"],
+                column_config={"العلامة": st.column_config.NumberColumn(min_value=0.0, step=0.25),
+                               "من": st.column_config.NumberColumn(min_value=0.0, step=1.0)})
+            for _r, _row in zip(results, _ed.to_dict("records")):
                 try:
-                    r = parse_structured(
-                        [{"role": "system", "content": system},
-                         {"role": "user", "content": [{"type": "image_url", "image_url": {"url": data_url(shrink(g.getvalue()))}} for g in grp]}],
-                        StudentResult, 0.0, kind="vision")
-                    d_ = r.model_dump()
-                    _qs = d_.get("questions") or []
-                    if _qs:
-                        for q_ in _qs:
-                            q_["score"] = max(0.0, min(q_["score"], q_["max_score"]))
-                        d_["score"] = round(sum(q_["score"] for q_ in _qs), 2)
-                        d_["max_score"] = round(sum(q_["max_score"] for q_ in _qs), 2)
-                    if nm:
-                        d_["student_name"] = nm
-                    d_["student_name"] = _plain_text(d_.get("student_name")) or label
-                    d_["comment"] = _plain_text(d_.get("comment"))
-                    for q_ in d_.get("questions") or []:
-                        q_["note"] = _plain_text(q_.get("note"))
-                        note_ = str(q_.get("note") or "")
-                        if "غير مؤكد" in note_ or "لا أستطيع قراءة" in note_:
-                            q_["uncertain"] = True
-                    results.append(d_)
-                    consume_quota("paper", 1)
-                    st.session_state["_grade_pending"] = {
-                        "pages": [g.getvalue() for g in grp],
-                        "result": d_,
-                        "ver": int(st.session_state.get("grades_ver", 0)) + 1,
-                    }
-                    st.session_state.grade_cam_open = False
-                except Exception as e:
-                    log.exception("grading %s", f.name)
-                    st.error(f"تعذر تصحيح {nm or f.name}. جرّب صورة أوضح.")
-            bar.progress(1.0, text="العلامة المقترحة جاهزة للمراجعة")
-            if st.session_state.get("_grade_pending"):
-                st.rerun()
+                    _r["student_name"] = str(_row["الاسم واللقب"])
+                    _r["score"] = float(_row["العلامة"])
+                    _r["max_score"] = float(_row["من"])
+                except (TypeError, ValueError):
+                    pass
+            if user["email"] and st.button("حفظ التعديلات", key="save_grades"):
+                try:
+                    save_grade_set(user["email"], {"grades": results, "roster": st.session_state.get("roster", []),
+                                                   "class_name": st.session_state.get("class_name", ""), "class_size": st.session_state.get("class_size", 0), "absent": st.session_state.get("absent_n", 0)})
+                    st.success("تم حفظ النتائج.")
+                except Exception:
+                    log.exception("save grade set")
+                    st.error("تعذّر الحفظ. أعد المحاولة.")
+            def _new_class():
+                st.session_state.grades = []
+                st.session_state.pop("_grade_pending", None)
+                st.session_state.grade_bag = {}
+                st.session_state.grade_files = {}
+                st.session_state.grade_names = {}
+            st.button("قسم جديد", key="new_class", on_click=_new_class)
+            scores20 = [r["score"] / r["max_score"] * 20 for r in results if r["max_score"]]
+            if scores20:
+                m1, m2, m3 = st.columns(3)
+                m1.metric("معدل القسم /20", f"{sum(scores20) / len(scores20):.2f}")
+                m2.metric("أعلى علامة /20", f"{max(scores20):.2f}")
+                m3.metric("أدنى علامة /20", f"{min(scores20):.2f}")
 
-    results = st.session_state.get("grades")
-    _jg = st.session_state.pop("_just_graded", 0)
-    if results and _jg:
-        st.success("اعتُمدت العلامة ودخلت جدول القسم. صوّر الورقة التالية.")
-    if results:
-        st.markdown("### جدول القسم")
-        st.caption("كل علامة هنا اعتمدتها أنت بعد مراجعتها بجانب الورقة. يمكن تعديل الاسم أو العلامة قبل التحميل.")
-        _meta = doc_meta()
-        df = pd.DataFrame([{
-            "ر.ت": i,
-            "الاسم واللقب": r["student_name"],
-            "العلامة": r["score"],
-            "من": r["max_score"],
-            "المادة": _meta["subject"],
-            "الأستاذ": _meta["teacher"],
-            "المعهد": _meta["school"],
-        } for i, r in enumerate(results, 1)])
-        _ed = st.data_editor(
-            df, use_container_width=True, hide_index=True, key=f"grades_editor_{st.session_state.get('grades_ver', 0)}",
-            disabled=["ر.ت", "المادة", "الأستاذ", "المعهد"],
-            column_config={"العلامة": st.column_config.NumberColumn(min_value=0.0, step=0.25),
-                           "من": st.column_config.NumberColumn(min_value=0.0, step=1.0)})
-        for _r, _row in zip(results, _ed.to_dict("records")):
-            try:
-                _r["student_name"] = str(_row["الاسم واللقب"])
-                _r["score"] = float(_row["العلامة"])
-                _r["max_score"] = float(_row["من"])
-            except (TypeError, ValueError):
-                pass
-        if user["email"] and st.button("حفظ التعديلات", key="save_grades"):
-            try:
-                save_grade_set(user["email"], {"grades": results, "roster": st.session_state.get("roster", []),
-                                               "class_name": st.session_state.get("class_name", ""), "class_size": st.session_state.get("class_size", 0), "absent": st.session_state.get("absent_n", 0)})
-                st.success("تم حفظ النتائج.")
-            except Exception:
-                log.exception("save grade set")
-                st.error("تعذّر الحفظ. أعد المحاولة.")
-        def _new_class():
-            st.session_state.grades = []
-            st.session_state.pop("_grade_pending", None)
-            st.session_state.grade_bag = {}
-            st.session_state.grade_files = {}
-            st.session_state.grade_names = {}
-        st.button("قسم جديد", key="new_class", on_click=_new_class)
-        scores20 = [r["score"] / r["max_score"] * 20 for r in results if r["max_score"]]
-        if scores20:
-            m1, m2, m3 = st.columns(3)
-            m1.metric("معدل القسم /20", f"{sum(scores20) / len(scores20):.2f}")
-            m2.metric("أعلى علامة /20", f"{max(scores20):.2f}")
-            m3.metric("أدنى علامة /20", f"{min(scores20):.2f}")
+            rows_p = [{"name": r["student_name"], "score": r["score"], "max": r["max_score"], "comment": r.get("comment") or ""} for r in results]
+            _word = create_grades_doc(rows_p, prof("language"), doc_meta(), st.session_state.get("class_name", ""),
+                                      datetime.now().strftime("%d/%m/%Y")).getvalue()
+            sc1, sc2, sc3 = st.columns(3)
+            sc1.download_button("تحميل Word", _word, f"Notes_{safe_name(prof('subject'))}.docx", DOCX_MIME, use_container_width=True)
+            _spdf = docx_to_pdf(_word)
+            if _spdf:
+                sc2.download_button("تحميل PDF", _spdf, f"Notes_{safe_name(prof('subject'))}.pdf", "application/pdf", use_container_width=True)
+            else:
+                sc2.caption("لـ PDF: افتح ملف Word ثم «حفظ باسم» ← PDF.")
+            xb3 = io.BytesIO()
+            pd.DataFrame([{"ر.ت": i, "الاسم واللقب": r["name"], "القسم": st.session_state.get("class_name", ""),
+                           "المادة": prof("subject"), "الأستاذ": doc_meta()["teacher"], "المعهد": doc_meta()["school"],
+                           "العلامة": r["score"] if r["score"] is not None else "", "من": r["max"] or ""}
+                          for i, r in enumerate(rows_p, 1)]).to_excel(xb3, index=False, sheet_name="النقط")
+            sc3.download_button("تحميل Excel", xb3.getvalue(), f"Notes_{safe_name(prof('subject'))}.xlsx", XLSX_MIME, use_container_width=True)
 
-        rows_p = [{"name": r["student_name"], "score": r["score"], "max": r["max_score"], "comment": r.get("comment") or ""} for r in results]
-        _word = create_grades_doc(rows_p, prof("language"), doc_meta(), st.session_state.get("class_name", ""),
-                                  datetime.now().strftime("%d/%m/%Y")).getvalue()
-        sc1, sc2, sc3 = st.columns(3)
-        sc1.download_button("تحميل Word", _word, f"Notes_{safe_name(prof('subject'))}.docx", DOCX_MIME, use_container_width=True)
-        _spdf = docx_to_pdf(_word)
-        if _spdf:
-            sc2.download_button("تحميل PDF", _spdf, f"Notes_{safe_name(prof('subject'))}.pdf", "application/pdf", use_container_width=True)
-        else:
-            sc2.caption("لـ PDF: افتح ملف Word ثم «حفظ باسم» ← PDF.")
-        xb3 = io.BytesIO()
-        pd.DataFrame([{"ر.ت": i, "الاسم واللقب": r["name"], "القسم": st.session_state.get("class_name", ""),
-                       "المادة": prof("subject"), "الأستاذ": doc_meta()["teacher"], "المعهد": doc_meta()["school"],
-                       "العلامة": r["score"] if r["score"] is not None else "", "من": r["max"] or ""}
-                      for i, r in enumerate(rows_p, 1)]).to_excel(xb3, index=False, sheet_name="النقط")
-        sc3.download_button("تحميل Excel", xb3.getvalue(), f"Notes_{safe_name(prof('subject'))}.xlsx", XLSX_MIME, use_container_width=True)
-
-if st.session_state.get("_tok"):
-    _desk_end = _desk_snapshot()
-    if st.session_state.get("_saved_desk") != _desk_end:
-        session_save_desk(st.session_state["_tok"], _desk_end)
-        st.session_state["_saved_desk"] = _desk_end
+    if st.session_state.get("_tok"):
+        _desk_end = _desk_snapshot()
+        if st.session_state.get("_saved_desk") != _desk_end:
+            session_save_desk(st.session_state["_tok"], _desk_end)
+            st.session_state["_saved_desk"] = _desk_end
+except BaseException as _desk_exc:
+    if desk_control_flow(_desk_exc):
+        raise
+    log.exception("desk")
+    show_desk_pause()
