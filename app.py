@@ -3774,17 +3774,49 @@ def identity_ready():
     return school != PROFILE_DEFAULTS["school"]
 
 
+def identity_before_download(key):
+    if identity_ready():
+        return True
+    st.markdown(
+        """<div class="paper-card">
+        <div class="paper-kicker">قبل التحميل</div>
+        <h3>اكتب اسمك واسم المعهد.</h3>
+        <p>يظهران على الورقة. بعد ذلك يبقى التحميل متاحاً، ويمكنك تعديلهما.</p>
+        </div>""",
+        unsafe_allow_html=True,
+    )
+    name = st.text_input("الاسم واللقب", key=f"dl_name_{key}")
+    school = st.text_input("المعهد أو المدرسة", key=f"dl_school_{key}")
+    if st.button("احفظ الاسم والمعهد", type="primary", key=f"dl_id_save_{key}", use_container_width=True):
+        if save_identity(name, school):
+            st.rerun()
+        else:
+            st.warning("اكتب الاسم واسم المعهد.")
+    return False
+
+
+def apply_pending_identity():
+    pending = st.session_state.pop("_pending_identity", None)
+    if not pending:
+        return
+    name, school = pending
+    st.session_state.pf_name = name
+    st.session_state.pf_school = school
+    st.session_state.pf_identity_ok = True
+
+
 def save_identity(name, school):
     name = (name or "").strip()
     school = (school or "").strip()
     if not name or not school:
         return False
-    st.session_state.pf_name = name
-    st.session_state.pf_school = school
-    st.session_state.pf_identity_ok = True
+    st.session_state._pending_identity = (name, school)
     email = (st.session_state.get("user") or {}).get("email")
     if email:
-        save_profile(email, {k: st.session_state.get(f"pf_{k}", PROFILE_DEFAULTS[k]) for k in PROFILE_DEFAULTS})
+        data = {k: st.session_state.get(f"pf_{k}", PROFILE_DEFAULTS[k]) for k in PROFILE_DEFAULTS}
+        data["name"] = name
+        data["school"] = school
+        save_profile(email, data)
     return True
 
 
@@ -4236,15 +4268,15 @@ def build_slides_html(deck, lang, meta, accent=None):
 <style>
 :root{{--bg:#fff;--fg:#14202b;--ac:{col};--mu:#5b6b7a}}
 body.dark{{--bg:#0f1720;--fg:#f2f6fa;--mu:#9fb0c0}}
-*{{box-sizing:border-box}}html,body{{margin:0;height:100%;background:var(--bg);color:var(--fg);
+*{{box-sizing:border-box}}html,body{{margin:0;height:100%;width:100%;max-width:100%;overflow:hidden;background:var(--bg);color:var(--fg);
 font-family:'Segoe UI','Noto Naskh Arabic','Noto Sans Arabic',Tahoma,Arial,sans-serif}}
-.s{{display:none;height:100%;padding:6vh 7vw 14vh;flex-direction:column;justify-content:center;gap:3vh}}
+.s{{display:none;height:100%;width:100%;max-width:100%;overflow:hidden;padding:6vh 6vw 16vh;flex-direction:column;justify-content:center;gap:3vh}}
 .s.on{{display:flex}}
-.s h1{{font-size:clamp(34px,7vw,92px);margin:0;color:var(--ac);line-height:1.25}}
-.s h2{{font-size:clamp(28px,5vw,66px);margin:0 0 2vh;color:var(--ac);border-bottom:4px solid var(--ac);padding-bottom:1.5vh;line-height:1.3}}
-.s p{{font-size:clamp(20px,3.2vw,42px);margin:0}}.s p.m{{color:var(--mu);font-size:clamp(16px,2.4vw,30px)}}
-.s ul{{margin:0;padding-inline-start:1.2em;font-size:clamp(22px,3.8vw,52px);line-height:1.55}}
-.s li{{margin-bottom:1.6vh}}.s.t{{align-items:center;text-align:center}}
+.s h1{{font-size:clamp(28px,6.4vw,92px);margin:0;color:var(--ac);line-height:1.25;overflow-wrap:anywhere}}
+.s h2{{font-size:clamp(24px,4.6vw,66px);margin:0 0 2vh;color:var(--ac);border-bottom:4px solid var(--ac);padding-bottom:1.5vh;line-height:1.3;overflow-wrap:anywhere}}
+.s p{{font-size:clamp(18px,3vw,42px);margin:0;overflow-wrap:anywhere}}.s p.m{{color:var(--mu);font-size:clamp(15px,2.2vw,30px)}}
+.s ul{{margin:0;padding-inline-start:1.1em;font-size:clamp(18px,3.4vw,52px);line-height:1.5}}
+.s li{{margin-bottom:1.4vh;overflow-wrap:anywhere}}.s.t{{align-items:center;text-align:center}}
 #bar{{position:fixed;top:0;inset-inline-start:0;height:6px;background:var(--ac);width:0;transition:width .25s}}
 #nav{{position:fixed;bottom:2vh;left:0;right:0;display:flex;justify-content:center;align-items:center;gap:12px;direction:ltr}}
 #nav button{{background:var(--ac);color:#fff;border:0;border-radius:999px;font-size:clamp(18px,2.6vw,30px);padding:.5em 1.1em;cursor:pointer}}
@@ -4308,11 +4340,30 @@ def preview_lesson(lang, attach):
     for b in d["lesson_blocks"]:
         with st.expander(b["heading"], expanded=True):
             st.markdown(b["content"])
+    _paper_dir = "rtl" if lang == "العربية" else "ltr"
+    st.html(
+        f"""<script>
+        (function () {{
+          const dir = "{_paper_dir}";
+          const align = dir === "rtl" ? "right" : "left";
+          const main = document.querySelector('[data-testid="stMain"]');
+          if (!main) return;
+          main.querySelectorAll("h3, [data-testid='stCaptionContainer'], [data-testid='stExpander']").forEach(function (el) {{
+            const text = el.innerText || "";
+            if (text.includes("قبل التحميل") || text.includes("الحصة التالية") || text.includes("عرض الدرس")) return;
+            el.style.direction = dir;
+            el.style.textAlign = align;
+          }});
+        }})();
+        </script>""",
+        unsafe_allow_javascript=True,
+    )
     set_accent(accent_for("lesson"))
-    data = create_lesson_doc(d, lang, doc_meta(), chat_images("lesson") if attach else None).getvalue()
-    st.caption("اختر الصيغة: Word للتعديل الحر، وPDF للطباعة كما راجعت الورقة.")
-    download_pair(data, f"Jadhatha_{safe_name(prof('subject'))}_{safe_name(grade_label())}", "lesson",
-                  "⬇️ جذاذة Word", "📕 جذاذة PDF", primary=True)
+    if identity_before_download("lesson"):
+        data = create_lesson_doc(d, lang, doc_meta(), chat_images("lesson") if attach else None).getvalue()
+        st.caption("اختر الصيغة: Word للتعديل الحر، وPDF للطباعة كما راجعت الورقة.")
+        download_pair(data, f"Jadhatha_{safe_name(prof('subject'))}_{safe_name(grade_label())}", "lesson",
+                      "⬇️ جذاذة Word", "📕 جذاذة PDF", primary=True)
 
     # ---- عرض الدرس على الشاشة ----
     import hashlib
@@ -4488,11 +4539,13 @@ def preview_exam(lang, meta, target, attach):
     imgs = chat_images("exam") if attach else None
     base = f"{safe_name(prof('subject'))}_{safe_name(grade_label())}"
     set_accent(accent_for("exam"))
-    st.caption("اختر الصيغة: Word للتعديل الحر، وPDF للطباعة كما راجعت الورقة.")
-    download_pair(create_exam_doc(d, lang, meta, imgs).getvalue(), f"Examen_{base}", "exam_student",
-                  "⬇️ ورقة التلميذ Word", "📕 ورقة التلميذ PDF", primary=True)
-    download_pair(create_answer_key_doc(d, lang, meta).getvalue(), f"Corrige_{base}", "exam_key",
-                  "⬇️ ورقة الإصلاح Word", "📕 ورقة الإصلاح PDF")
+    if identity_before_download("exam"):
+        meta = doc_meta()
+        st.caption("اختر الصيغة: Word للتعديل الحر، وPDF للطباعة كما راجعت الورقة.")
+        download_pair(create_exam_doc(d, lang, meta, imgs).getvalue(), f"Examen_{base}", "exam_student",
+                      "⬇️ ورقة التلميذ Word", "📕 ورقة التلميذ PDF", primary=True)
+        download_pair(create_answer_key_doc(d, lang, meta).getvalue(), f"Corrige_{base}", "exam_key",
+                      "⬇️ ورقة الإصلاح Word", "📕 ورقة الإصلاح PDF")
 
     with st.expander("نسخة ثانية للقسم", expanded=False):
         if st.button("ابنِ نسخة B", use_container_width=True):
@@ -4513,7 +4566,8 @@ def preview_exam(lang, meta, target, attach):
                         log.exception("version B")
                         st.error(friendly_error(e))
         b = st.session_state.get("exam_b")
-        if b:
+        if b and identity_ready():
+            meta = doc_meta()
             download_pair(create_exam_doc(b, lang, meta, imgs, " (B)").getvalue(), f"Examen_B_{base}", "exam_student_b",
                           "⬇️ ورقة التلميذ B Word", "📕 ورقة التلميذ B PDF")
             download_pair(create_answer_key_doc(b, lang, meta).getvalue(), f"Corrige_B_{base}", "exam_key_b",
@@ -4968,6 +5022,28 @@ st.markdown("""<style>
 section[data-testid="stSidebar"] { direction: rtl; }
 [data-testid="stHeader"], [data-testid="stToolbar"] { direction: ltr; }
 [data-testid="stTextInput"] input, [data-testid="stTextArea"] textarea { text-align: right; }
+[data-testid="InputInstructions"],
+[data-testid="stTextInput"] [data-testid="InputInstructions"],
+[data-testid="stTextArea"] [data-testid="InputInstructions"],
+[data-testid="stNumberInput"] [data-testid="InputInstructions"] {
+  display: none !important; visibility: hidden !important; height: 0 !important; overflow: hidden !important; }
+[data-testid="stMain"], [data-testid="stMainBlockContainer"], [data-testid="stAppViewContainer"] {
+  overflow-x: hidden !important; max-width: 100% !important; }
+[data-testid="stMarkdownContainer"], [data-testid="stMarkdownContainer"] p,
+[data-testid="stMarkdownContainer"] li, [data-testid="stMarkdownContainer"] h1,
+[data-testid="stMarkdownContainer"] h2, [data-testid="stMarkdownContainer"] h3,
+[data-testid="stMarkdownContainer"] h4, [data-testid="stExpander"] {
+  max-width: 100% !important; overflow-wrap: anywhere; word-break: break-word; }
+[data-testid="stMarkdownContainer"] p, [data-testid="stMarkdownContainer"] li,
+[data-testid="stMarkdownContainer"] h1, [data-testid="stMarkdownContainer"] h2,
+[data-testid="stMarkdownContainer"] h3, [data-testid="stMarkdownContainer"] h4,
+[data-testid="stExpander"] summary, [data-testid="stExpander"] [data-testid="stMarkdownContainer"] {
+  unicode-bidi: plaintext; text-align: start; }
+[data-testid="stMarkdownContainer"] table {
+  display: block; max-width: 100%; overflow-x: auto; }
+[data-testid="stMarkdownContainer"] pre, [data-testid="stMarkdownContainer"] code {
+  white-space: pre-wrap !important; overflow-wrap: anywhere; max-width: 100%; }
+iframe { max-width: 100% !important; }
 .land-cards {
   display: grid; grid-template-columns: repeat(2, minmax(0, 1fr)); gap: 12px; margin: 0 0 18px; }
 .land-card {
@@ -5411,6 +5487,7 @@ if "user" not in st.session_state:
 user = st.session_state.user
 handle_payment_return()
 init_profile_state()
+apply_pending_identity()
 if not isinstance(st.session_state.get("pf_exam_methods"), dict):
     st.session_state.pf_exam_methods = {}
 if not isinstance(st.session_state.get("pf_grading_methods"), dict):
@@ -6153,9 +6230,7 @@ with tab_lesson:
             _go = "أعد بناء المسودة" if rebuild else "ابنِ المسودة"
             st.caption(f"لغة هذه الجذاذة: {paper_language_for(prep_grade)}. تتبع المادة والمستوى.")
             if st.button(_go, type="secondary" if rebuild else "primary", key="prep_go", use_container_width=True):
-                if not identity_ready():
-                    st.warning("اكتب اسمك واسم المعهد أعلى الصفحة قبل إخراج الورقة.")
-                elif not prof("subject").strip():
+                if not prof("subject").strip():
                     st.warning("اختر المادة من صفحة الجذاذة أولاً.")
                 elif not str(prep_title or "").strip():
                     st.warning("اختر الدرس أو اكتبه أولاً.")
@@ -6354,9 +6429,7 @@ with tab_exam:
                 topics = [p.split(" — ", 1)[-1] for p in picked]
                 if extra.strip():
                     topics.append(extra.strip())
-                if not identity_ready():
-                    st.warning("اكتب اسمك واسم المعهد أعلى الصفحة قبل إخراج الورقة.")
-                elif not prof("subject").strip():
+                if not prof("subject").strip():
                     st.warning("اختر المادة من صفحة الجذاذة أولاً.")
                 elif not topics and not exam_files:
                     st.warning("اختر درساً واحداً على الأقل، أو اكتبه، أو ارفع صفحة.")
