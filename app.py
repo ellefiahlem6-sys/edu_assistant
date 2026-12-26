@@ -5756,7 +5756,14 @@ with tab_lesson:
     elif st.session_state.get("_lesson_advanced") == "end" and not _has_draft:
         st.caption("هذا آخر درس في قائمة هذا المستوى. اختر درساً آخر، أو اكتبه بنفسك.")
     if not _has_draft:
-        st.caption("بعد مراجعة الجذاذة يظهر عرض الدرس.")
+        st.markdown(
+            """<div class="paper-card">
+            <div class="paper-kicker">عرض الدرس</div>
+            <h3>بعد مراجعة الجذاذة يظهر عرض الدرس.</h3>
+            <p>الجذاذة ورقتك. العرض ما يراه التلميذ.</p>
+            </div>""",
+            unsafe_allow_html=True,
+        )
 
     def _lesson_form(rebuild=False):
         with st.container(border=True):
