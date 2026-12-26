@@ -4743,6 +4743,7 @@ PRIVACY_TEXT = """
 - صوت الأستاذ يُحفظ مع بريدك، ويصل إلى بريد المكتب لنقرأه ونرد عليك داخل مكتبك. إن اخترت بلا اسم، لا يظهر اسمك للأساتذة الآخرين. لا نعرض أصوات الأساتذة علناً.
 - قائمة أسماء القسم تُحفظ في جلستك فقط ولا تُرسَل للذكاء الاصطناعي إلا إذا اخترت أن يقرأ الاسم من الورقة. اختر «حسب ترتيب الرفع» لإبقاء الأسماء عندك. لا تُدخل معطيات حساسة أخرى عن التلاميذ.
 - مخرجات الذكاء الاصطناعي قد تحتوي أخطاء: راجع كل جذاذة وامتحان وعلامة قبل اعتمادها.
+- يبقى دخولك محفوظاً على هذا الجهاز حتى تضغط «خروج». إغلاق الصفحة لا يغلق الحساب.
 - يمكنك في أي وقت حذف كل بياناتك من القائمة الجانبية (زر «احذف بياناتي»).
 - التطبيق في مرحلة تجريبية؛ قد تتغير الميزات والحدود.
 """
@@ -4752,45 +4753,73 @@ ADMIN_EMAIL = _setting("ADMIN_EMAIL", "").strip().lower()
 st.set_page_config(page_title="مكتبي البيداغوجي", page_icon="🎓", layout="wide", initial_sidebar_state="collapsed")
 
 st.html(
-    """<script>
+    """<div data-desk-token="__TOK__" hidden></div>
+    <script>
     (function () {
-      try {
-        const url = new URL(window.location.href);
-        if (url.searchParams.get("out") === "1") {
-          localStorage.removeItem("desk_session");
-          url.searchParams.delete("out");
-          window.history.replaceState({}, "", url.toString());
-          return;
-        }
-        const fromUrl = url.searchParams.get("s");
-        const saved = localStorage.getItem("desk_session");
-        if (fromUrl) {
-          localStorage.setItem("desk_session", fromUrl);
-        } else if (saved) {
-          url.searchParams.set("s", saved);
-          window.location.replace(url.toString());
-          return;
-        }
-        document.addEventListener("click", function (ev) {
-          const tab = ev.target && ev.target.closest && ev.target.closest('[role="tab"]');
-          if (!tab) return;
-          const label = (tab.innerText || "").replace(/\\s+/g, " ").trim();
-          if (label) localStorage.setItem("desk_tab", label);
-        }, true);
-        let tries = 0;
-        const restoreTab = setInterval(function () {
-          tries += 1;
-          const want = localStorage.getItem("desk_tab") || "";
-          const tabs = Array.from(document.querySelectorAll('[role="tab"]'));
-          const tab = tabs.find(function (t) { return (t.innerText || "").replace(/\\s+/g, " ").trim() === want; });
-          if (tab && tab.getAttribute("aria-selected") !== "true") {
-            tab.click();
+      if (window.__deskMemory) return;
+      window.__deskMemory = true;
+      var YEAR = 34560000;
+      function readDesk() {
+        try {
+          var ls = localStorage.getItem("desk_session");
+          if (ls) return ls;
+        } catch (e) {}
+        var m = document.cookie.match(/(?:^|; )desk_session=([^;]+)/);
+        return m ? decodeURIComponent(m[1]) : "";
+      }
+      function writeDesk(tok) {
+        if (!tok || !/^[a-f0-9]{32,64}$/.test(tok)) return;
+        try { localStorage.setItem("desk_session", tok); } catch (e) {}
+        var secure = location.protocol === "https:" ? "; Secure" : "";
+        document.cookie = "desk_session=" + encodeURIComponent(tok) + "; Max-Age=" + YEAR + "; Path=/; SameSite=Lax" + secure;
+      }
+      function clearDesk() {
+        try { localStorage.removeItem("desk_session"); } catch (e) {}
+        document.cookie = "desk_session=; Max-Age=0; Path=/; SameSite=Lax";
+      }
+      function freshToken() {
+        var node = document.querySelector("[data-desk-token]");
+        return node ? (node.getAttribute("data-desk-token") || "") : "";
+      }
+      function syncDesk() {
+        try {
+          var url = new URL(window.location.href);
+          if (url.searchParams.get("out") === "1") {
+            clearDesk();
+            url.searchParams.delete("out");
+            window.history.replaceState({}, "", url.toString());
+            return;
           }
-          if ((tab && tab.getAttribute("aria-selected") === "true") || tries > 25) clearInterval(restoreTab);
-        }, 200);
-      } catch (e) {}
+          var tok = url.searchParams.get("s") || freshToken();
+          if (tok) writeDesk(tok);
+          if (!url.searchParams.get("s")) {
+            var saved = readDesk();
+            if (saved) {
+              url.searchParams.set("s", saved);
+              window.location.replace(url.toString());
+            }
+          }
+        } catch (e) {}
+      }
+      syncDesk();
+      setInterval(syncDesk, 500);
+      document.addEventListener("click", function (ev) {
+        const tab = ev.target && ev.target.closest && ev.target.closest('[role="tab"]');
+        if (!tab) return;
+        const label = (tab.innerText || "").replace(/\\s+/g, " ").trim();
+        if (label) localStorage.setItem("desk_tab", label);
+      }, true);
+      let tries = 0;
+      const restoreTab = setInterval(function () {
+        tries += 1;
+        const want = localStorage.getItem("desk_tab") || "";
+        const tabs = Array.from(document.querySelectorAll('[role="tab"]'));
+        const tab = tabs.find(function (t) { return (t.innerText || "").replace(/\\s+/g, " ").trim() === want; });
+        if (tab && tab.getAttribute("aria-selected") !== "true") tab.click();
+        if ((tab && tab.getAttribute("aria-selected") === "true") || tries > 25) clearInterval(restoreTab);
+      }, 200);
     })();
-    </script>""",
+    </script>""".replace("__TOK__", (st.session_state.get("_tok") or "")),
     unsafe_allow_javascript=True,
 )
 
@@ -5373,6 +5402,7 @@ def _end_session():
 with st.sidebar:
     if user["email"]:
         st.caption(f"👤 {user['email']}")
+        st.caption("يبقى مكتبك مفتوحاً على هذا الجهاز حتى تضغط خروج.")
         if st.button("🚪 خروج", use_container_width=True):
             _end_session()
             st.rerun()
