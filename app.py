@@ -1277,6 +1277,8 @@ def _desk_snapshot():
         "prep_section": section,
         "axis": axis,
         "lesson": lesson,
+        "lesson_progress": dict(st.session_state.get("lesson_progress") or {}),
+        "lesson_built": dict(st.session_state.get("_lesson_built") or {}),
         "exam_grade": st.session_state.get("exam_grade"),
         "exam_section": st.session_state.get("exam_section"),
         "exam_type": st.session_state.get("ex_type"),
@@ -3611,6 +3613,104 @@ def usable_hints(hints):
     return {axis: list(lessons) for axis, lessons in hints.items() if lessons}
 
 
+def _lesson_sig(subject=None, grade=None, section=None):
+    subject = prof("subject") if subject is None else subject
+    grade = grade or st.session_state.get("prep_grade") or prof("grade")
+    section = section or st.session_state.get("prep_section") or SECTION_NONE
+    if grade in NO_SECTION_GRADES:
+        section = SECTION_NONE
+    return f"{subject}|{grade}|{section}"
+
+
+def _programme_sections(grade):
+    if grade in NO_SECTION_GRADES:
+        return [SECTION_NONE]
+    return list(SECTIONS)
+
+
+def _match_lesson(hints, title, field=""):
+    if not hints or not title:
+        return None
+    if field in hints and title in (hints.get(field) or []):
+        return field
+    for axis, lessons in hints.items():
+        if title in (lessons or []):
+            return axis
+    return None
+
+
+def _find_lesson_programme(title, field="", subject=None, grade=None, section=None):
+    title = str(title or "").strip()
+    field = str(field or "").strip()
+    if not title:
+        return None
+
+    def pack(subj, grd, sec, axis):
+        if grd in NO_SECTION_GRADES:
+            sec = SECTION_NONE
+        return {"subject": subj, "grade": grd, "section": sec, "axis": axis, "lesson": title, "custom": False}
+
+    if subject and grade:
+        axis = _match_lesson(usable_hints(lesson_hints(subject, grade, section)), title, field)
+        if axis:
+            return pack(subject, grade, section or SECTION_NONE, axis)
+    found = []
+    seen = set()
+    for subj in SUBJECT_CHOICES[1:]:
+        for grd in GRADES_SECONDARY:
+            for sec in _programme_sections(grd):
+                axis = _match_lesson(usable_hints(lesson_hints(subj, grd, sec)), title, field)
+                if not axis:
+                    continue
+                key = (subj, grd, title)
+                if key in seen:
+                    continue
+                seen.add(key)
+                found.append(pack(subj, grd, sec, axis))
+                break
+    return found[0] if len(found) == 1 else None
+
+
+def _focus_lesson_programme(subject, grade, section):
+    if subject in SUBJECT_CHOICES:
+        st.session_state.pf_subject = subject
+        st.session_state.subj_pick = subject
+    if grade in GRADES_SECONDARY:
+        st.session_state.prep_grade = grade
+        st.session_state.pf_grade = grade
+        st.session_state.exam_grade = grade
+        remember_taught_grade(grade)
+    if grade in NO_SECTION_GRADES:
+        section = SECTION_NONE
+    elif section in SECTIONS:
+        st.session_state.prep_section = section
+        st.session_state.pf_section = section
+    if not st.session_state.get("pf_language_locked"):
+        apply_suggested_language(grade)
+    return section
+
+
+def _apply_draft_programme(draft):
+    if not isinstance(draft, dict):
+        return
+    saved = draft.get("_programme") if isinstance(draft.get("_programme"), dict) else None
+    if not (saved and saved.get("subject") and saved.get("grade") and saved.get("lesson")):
+        saved = _find_lesson_programme(draft.get("title"), draft.get("field"))
+    if not saved:
+        return
+    section = _focus_lesson_programme(saved.get("subject"), saved.get("grade"), saved.get("section") or SECTION_NONE)
+    sig = _lesson_sig(saved.get("subject"), saved.get("grade"), section)
+    axis = str(saved.get("axis") or "")
+    lesson = str(saved.get("lesson") or "")
+    if axis:
+        st.session_state[f"prep_axis_pick|{sig}"] = axis
+    if axis and lesson:
+        st.session_state[f"prep_lesson_pick|{sig}|{axis}"] = lesson
+    st.session_state._lesson_built = {
+        "axis": axis, "lesson": lesson, "custom": bool(saved.get("custom")), "sig": sig,
+    }
+
+
 def pick_prep_grade():
     grade = st.session_state.get("prep_grade")
     if grade in GRADES_SECONDARY:
@@ -3852,7 +3952,7 @@ def lesson_system():
 
 القواعد:
 1. اكتب المحتوى الفعلي مباشرة (نصوص، أسئلة، أنشطة، أمثلة)، ولا تكتب أبداً «يقوم المعلم بـ» أو «يطرح الأستاذ».
-2. إن أعطاك الأستاذ عنوان الدرس، ابنِ المسودة من المنهاج المناسب لمادته ومستواه، واطلب منه مراجعتها. إن رفع صفحات أو نصاً فالتزم بما فيها ولا تنقل منه ما ليس في المصدر. إن نقص عنوان الدرس فاسأله في reply وأعد draft = null.
+2. إن أعطاك الأستاذ عنوان الدرس، أبقِ هذا العنوان كما هو في title، وابنِ المسودة من المنهاج المناسب لمادته ومستواه، واطلب منه مراجعتها. إن رفع صفحات أو نصاً فالتزم بما فيها ولا تنقل منه ما ليس في المصدر. إن نقص عنوان الدرس فاسأله في reply وأعد draft = null.
    ابنِ الجذاذة على هذا القالب ما لم يطلب الأستاذ غير ذلك: الأهداف، التمهيد، الأنشطة، التقويم، الزمن، الموارد. كل عنصر كتلة مستقلة بعنوان واضح.
    مدة الحصة: {st.session_state.get("prep_duration") or "55 دقيقة"}. وزّع زمن الأنشطة والتمهيد والتقويم بحيث يساوي مجموعها مدة الحصة، واكتب الزمن أمام كل مرحلة.
 3. عند أي طلب تعديل (أضف/احذف/غيّر/اختصر) عدّل المسودة الحالية وأعدها كاملة في draft.
@@ -3926,6 +4026,8 @@ def load_chat(chat_id, kind):
     st.session_state[f"draft_{kind}"] = load_draft(chat_id)
     st.session_state[f"ver_{kind}"] = st.session_state.get(f"ver_{kind}", 0) + 1
     st.session_state.pop("exam_b", None)
+    if kind == "lesson":
+        _apply_draft_programme(st.session_state.get("draft_lesson"))
 
 
 def remove_chat(chat_id, kind):
@@ -3963,6 +4065,8 @@ def render_message(m):
 def run_turn(kind, text, raw_files, system_fn, turn_cls, temperature, bill=False):
     mk, ik, dk = f"messages_{kind}", f"chat_id_{kind}", f"draft_{kind}"
     if bill and not require_quota(kind):
+        if kind == "lesson":
+            st.session_state.pop("_lesson_pending_progress", None)
         return
     files = [shrink(f.getvalue()) for f in raw_files if is_image_name(f.name)]
     doc_texts = [(f.name, read_any(f.name, f.getvalue())) for f in raw_files if not is_image_name(f.name)]
@@ -3999,17 +4103,44 @@ def run_turn(kind, text, raw_files, system_fn, turn_cls, temperature, bill=False
             turn = parse_structured(build_api_messages(st.session_state[mk], system_fn()), turn_cls, temperature)
         except Exception as e:
             log.exception("turn failed")
+            if kind == "lesson":
+                st.session_state.pop("_lesson_pending_progress", None)
             st.error(friendly_error(e))
             return
     reply = turn.reply.strip() or "تم."
     st.session_state[mk].append({"role": "assistant", "content": reply, "images": []})
     save_message(chat_id, "assistant", reply)
+    if turn.draft is None and kind == "lesson":
+        st.session_state.pop("_lesson_pending_progress", None)
     if turn.draft is not None:
         data = turn.draft.model_dump()
+        if kind == "lesson":
+            pending = st.session_state.get("_lesson_pending_progress") or {}
+            if isinstance(pending, dict):
+                official = str(pending.get("lesson") or "").strip()
+                axis = str(pending.get("axis") or "").strip()
+                if not pending.get("custom") and official:
+                    data["title"] = official
+                    if axis and axis != "دروس البرنامج":
+                        data["field"] = axis
+                _grade = st.session_state.get("prep_grade") or prof("grade")
+                _section = st.session_state.get("prep_section") or SECTION_NONE
+                if _grade in NO_SECTION_GRADES:
+                    _section = SECTION_NONE
+                data["_programme"] = {
+                    "subject": prof("subject"),
+                    "grade": _grade,
+                    "section": _section,
+                    "axis": axis,
+                    "lesson": official,
+                    "custom": bool(pending.get("custom")),
+                }
         st.session_state[dk] = data
         st.session_state[f"ver_{kind}"] = st.session_state.get(f"ver_{kind}", 0) + 1
         st.session_state.pop("exam_b", None)
         save_draft(chat_id, kind, data)
+        if kind == "lesson":
+            _commit_pending_lesson_progress()
         if kind in ("lesson", "exam") and data.get("title"):
             conn = db()
             conn.execute("UPDATE chats SET title=? WHERE id=?", (str(data["title"]).strip()[:35], chat_id))
@@ -5326,6 +5457,12 @@ if not st.session_state.get("_desk_restored"):
         st.session_state[f"prep_axis_pick|{_sig}"] = _desk["axis"]
     if _desk.get("axis") and _desk.get("lesson"):
         st.session_state[f"prep_lesson_pick|{_sig}|{_desk['axis']}"] = _desk["lesson"]
+    if isinstance(_desk.get("lesson_progress"), dict):
+        st.session_state.lesson_progress = {
+            str(k): v for k, v in _desk["lesson_progress"].items() if isinstance(v, dict)
+        }
+    if isinstance(_desk.get("lesson_built"), dict) and _desk["lesson_built"].get("lesson"):
+        st.session_state._lesson_built = dict(_desk["lesson_built"])
     if _desk.get("exam_grade") in GRADES_SECONDARY:
         st.session_state.exam_grade = _desk["exam_grade"]
     if _desk.get("exam_section") in SECTIONS:
@@ -5478,6 +5615,13 @@ with st.sidebar:
             st.session_state["_need_pay"] = True
             st.rerun()
 
+    _pending_programme = st.session_state.pop("_pending_programme", None)
+    if isinstance(_pending_programme, dict):
+        _focus_lesson_programme(
+            _pending_programme.get("subject"),
+            _pending_programme.get("grade"),
+            _pending_programme.get("section") or SECTION_NONE,
+        )
     st.divider()
     st.subheader("📋 بيانات المادة")
     if prof("subject").strip() and prof("subject") != SUBJECT_CHOICES[0]:
@@ -5698,38 +5842,206 @@ with tab_profile:
 LANG = prof("language")
 
 # ---------- الجذاذة ----------
-def _advance_lesson_pick():
-    """Move the prep form to the next official lesson, if the lists are showing."""
+MIXED_NEXT_SUBJECTS = {"اللغة العربية", "اللغة الفرنسية", "اللغة الإنجليزية"}
+
+
+def _next_lesson_step(subject, grade, section, axis, lesson):
+    hints = usable_hints(lesson_hints(subject, grade, section))
+    if not hints:
+        return {"kind": "empty"}
+    axes = list(hints)
+    generic = len(axes) == 1 and axes[0] == "دروس البرنامج"
+    if axis not in hints:
+        if generic:
+            axis = axes[0]
+        else:
+            return {"kind": "manual"}
+    lessons = list(hints.get(axis) or [])
+    if lesson not in lessons:
+        return {"kind": "custom"}
+    if lessons.index(lesson) + 1 < len(lessons):
+        return {"kind": "lesson", "axis": axis, "lesson": lessons[lessons.index(lesson) + 1], "generic": generic}
+    if subject in MIXED_NEXT_SUBJECTS and not generic:
+        return {"kind": "axis_end", "axis": axis, "generic": False}
+    if axes.index(axis) + 1 < len(axes):
+        nxt = axes[axes.index(axis) + 1]
+        first = (hints.get(nxt) or [None])[0]
+        if first:
+            return {"kind": "axis", "axis": nxt, "lesson": first, "generic": False}
+    return {"kind": "end"}
+
+
+def _remember_lesson_progress(axis, lesson, custom=False):
+    sig = _lesson_sig()
+    bag = dict(st.session_state.get("lesson_progress") or {})
+    bag[sig] = {"axis": str(axis or ""), "lesson": str(lesson or ""), "custom": bool(custom), "sig": sig}
+    st.session_state.lesson_progress = bag
+    st.session_state._lesson_built = dict(bag[sig])
+    st.session_state.pop("_lesson_pending_progress", None)
+
+
+def _commit_pending_lesson_progress():
+    pending = st.session_state.get("_lesson_pending_progress")
+    if isinstance(pending, dict) and str(pending.get("lesson") or "").strip():
+        _remember_lesson_progress(pending.get("axis"), pending.get("lesson"), custom=pending.get("custom"))
+
+
+def _sig_parts(sig):
+    parts = str(sig or "").split("|")
+    if len(parts) == 3 and parts[0] and parts[1]:
+        return parts[0], parts[1], parts[2] or SECTION_NONE
+    return None
+
+
+def _built_lesson_ref():
+    sig = _lesson_sig()
+    draft = st.session_state.get("draft_lesson") or {}
+    saved = draft.get("_programme") if isinstance(draft, dict) and isinstance(draft.get("_programme"), dict) else None
+    if not saved and isinstance(draft, dict) and draft.get("title"):
+        saved = _find_lesson_programme(draft.get("title"), draft.get("field"))
+    if isinstance(saved, dict) and str(saved.get("lesson") or "").strip():
+        section = saved.get("section") or SECTION_NONE
+        if saved.get("grade") in NO_SECTION_GRADES:
+            section = SECTION_NONE
+        return {
+            "axis": saved.get("axis"),
+            "lesson": saved.get("lesson"),
+            "custom": bool(saved.get("custom")),
+            "sig": _lesson_sig(saved.get("subject") or prof("subject"), saved.get("grade"), section),
+        }
+    built = st.session_state.get("_lesson_built")
+    if isinstance(built, dict) and str(built.get("lesson") or "").strip():
+        built_sig = str(built.get("sig") or "")
+        if built_sig == sig:
+            return built
+    last = (st.session_state.get("lesson_progress") or {}).get(sig)
+    if isinstance(last, dict) and str(last.get("lesson") or "").strip():
+        return last
+    title = str(draft.get("title") or "").strip()
+    field = str(draft.get("field") or "").strip()
     grade = st.session_state.get("prep_grade") or prof("grade")
     section = st.session_state.get("prep_section") or SECTION_NONE
     hints = usable_hints(lesson_hints(prof("subject"), grade, section))
-    if not hints:
-        st.session_state._lesson_advanced = "manual"
+    if title and hints:
+        if field in hints and title in (hints.get(field) or []):
+            return {"axis": field, "lesson": title, "custom": False, "sig": sig}
+        for axis, lessons in hints.items():
+            if title in (lessons or []):
+                return {"axis": axis, "lesson": title, "custom": False, "sig": sig}
+    axis = st.session_state.get(f"prep_axis_pick|{sig}")
+    lesson = st.session_state.get(f"prep_lesson_pick|{sig}|{axis}") if axis else None
+    if not axis and hints and len(hints) == 1:
+        axis = next(iter(hints))
+        lesson = st.session_state.get(f"prep_lesson_pick|{sig}|{axis}")
+    return {"axis": axis or field, "lesson": lesson or title, "custom": False, "sig": sig}
+
+
+def _next_lesson_html(step, after_draft=False):
+    kind = (step or {}).get("kind")
+    if kind == "lesson":
+        axis_line = "" if step.get("generic") else f"<p>المحور: {html.escape(step.get('axis') or '')}</p>"
+        tail = "راجعه، ثم اضغط حضّر الحصة التالية. المسودة تُبنى بعد موافقتك." if after_draft else "يمكنك تغييره قبل بناء المسودة."
+        return (
+            '<div class="paper-card"><div class="paper-kicker">الحصة التالية</div>'
+            f"<h3>الدرس التالي: {html.escape(step.get('lesson') or '')}</h3>"
+            f"{axis_line}<p>{tail}</p></div>"
+        )
+    if kind == "axis":
+        tail = "راجعه، ثم اضغط حضّر الحصة التالية. المسودة تُبنى بعد موافقتك." if after_draft else "يمكنك تغييره قبل بناء المسودة."
+        return (
+            '<div class="paper-card"><div class="paper-kicker">الحصة التالية</div>'
+            f"<h3>انتهى هذا المحور. التالي: {html.escape(step.get('axis') or '')}</h3>"
+            f"<p>أول درس فيه: {html.escape(step.get('lesson') or '')}</p>"
+            f"<p>{tail}</p></div>"
+        )
+    if kind == "axis_end":
+        return (
+            '<div class="paper-card"><div class="paper-kicker">الحصة التالية</div>'
+            "<h3>انتهى هذا الباب.</h3>"
+            "<p>اختر الباب التالي أو درساً آخر. القرار يبقى لك.</p></div>"
+        )
+    if kind == "end":
+        return (
+            '<div class="paper-card"><div class="paper-kicker">الحصة التالية</div>'
+            "<h3>هذا آخر درس في قائمة هذا المستوى.</h3>"
+            "<p>اختر درساً آخر، أو اكتبه بنفسك.</p></div>"
+        )
+    if kind == "empty":
+        return (
+            '<div class="paper-card"><div class="paper-kicker">الحصة التالية</div>'
+            "<h3>اكتب الدرس التالي بنفسك.</h3>"
+            "<p>قائمة هذا المستوى وهذه المادة غير محمّلة هنا.</p></div>"
+        )
+    if kind in ("custom", "manual"):
+        return (
+            '<div class="paper-card"><div class="paper-kicker">الحصة التالية</div>'
+            "<h3>اختر الدرس التالي من القائمة، أو اكتبه.</h3>"
+            "<p>هذا العنوان ليس في قائمة البرنامج، لذلك لا يُقترح درس بعده.</p></div>"
+        )
+    return ""
+
+
+def _apply_next_lesson(step, subject=None, grade=None, section=None):
+    if not step or step.get("kind") not in ("lesson", "axis"):
+        return False
+    subject = subject or prof("subject")
+    grade = grade or st.session_state.get("prep_grade") or prof("grade")
+    section = section or st.session_state.get("prep_section") or SECTION_NONE
+    if grade in NO_SECTION_GRADES:
+        section = SECTION_NONE
+    current_section = st.session_state.get("prep_section") or SECTION_NONE
+    if grade in NO_SECTION_GRADES:
+        current_section = SECTION_NONE
+    if subject != prof("subject") or grade != (st.session_state.get("prep_grade") or prof("grade")) or section != current_section:
+        st.session_state._pending_programme = {"subject": subject, "grade": grade, "section": section}
+    sig = _lesson_sig(subject, grade, section)
+    st.session_state[f"prep_axis_pick|{sig}"] = step["axis"]
+    st.session_state[f"prep_lesson_pick|{sig}|{step['axis']}"] = step["lesson"]
+    return True
+
+
+def _propose_next_lesson():
+    if st.session_state.get("draft_lesson") or st.session_state.get("_lesson_pending_progress"):
         return
-    sig = f"{prof('subject')}|{grade}|{section}"
-    axis_key = f"prep_axis_pick|{sig}"
-    axes = list(hints)
-    axis = st.session_state.get(axis_key)
-    if axis not in axes and len(axes) == 1:
-        axis = axes[0]
-    if axis not in axes:
-        st.session_state._lesson_advanced = "manual"
+    grade = st.session_state.get("prep_grade") or prof("grade")
+    section = st.session_state.get("prep_section") or SECTION_NONE
+    if grade not in NO_SECTION_GRADES and section not in SECTIONS:
+        section = SECTION_NONE
+    sig = _lesson_sig(prof("subject"), grade, section)
+    last = (st.session_state.get("lesson_progress") or {}).get(sig)
+    if not isinstance(last, dict) or not str(last.get("lesson") or "").strip():
+        st.session_state.pop("_lesson_next_hint", None)
         return
-    lessons = list(hints.get(axis) or [])
-    lesson_key = f"prep_lesson_pick|{sig}|{axis}"
-    lesson = st.session_state.get(lesson_key)
-    if lesson in lessons and lessons.index(lesson) + 1 < len(lessons):
-        st.session_state[lesson_key] = lessons[lessons.index(lesson) + 1]
-        st.session_state._lesson_advanced = "next"
+    step = _next_lesson_step(prof("subject"), grade, section, last.get("axis"), last.get("lesson"))
+    st.session_state._lesson_next_hint = step
+    if step.get("kind") not in ("lesson", "axis"):
         return
-    if axis in axes and axes.index(axis) + 1 < len(axes):
-        nxt = axes[axes.index(axis) + 1]
-        st.session_state[axis_key] = nxt
-        if hints.get(nxt):
-            st.session_state[f"prep_lesson_pick|{sig}|{nxt}"] = hints[nxt][0]
-        st.session_state._lesson_advanced = "next"
+    axis_now = st.session_state.get(f"prep_axis_pick|{sig}")
+    lesson_now = st.session_state.get(f"prep_lesson_pick|{sig}|{axis_now}") if axis_now else None
+    if not axis_now:
+        hints = usable_hints(lesson_hints(prof("subject"), grade, section))
+        if len(hints) == 1:
+            axis_now = next(iter(hints))
+            lesson_now = st.session_state.get(f"prep_lesson_pick|{sig}|{axis_now}")
+    if lesson_now in (None, "", last.get("lesson"), step.get("lesson")):
+        _apply_next_lesson(step)
+
+
+def _advance_lesson_pick():
+    """Move the prep form to the next official lesson, if the lists are showing."""
+    ref = _built_lesson_ref()
+    parts = _sig_parts(ref.get("sig")) or (
+        prof("subject"),
+        st.session_state.get("prep_grade") or prof("grade"),
+        st.session_state.get("prep_section") or SECTION_NONE,
+    )
+    step = _next_lesson_step(parts[0], parts[1], parts[2], ref.get("axis"), ref.get("lesson"))
+    if _apply_next_lesson(step, parts[0], parts[1], parts[2]):
+        st.session_state._lesson_advanced = "axis" if step.get("kind") == "axis" else "next"
+        st.session_state._lesson_next_hint = step
         return
-    st.session_state._lesson_advanced = "end"
+    st.session_state._lesson_advanced = step.get("kind") or "manual"
+    st.session_state._lesson_next_hint = step
 
 
 with tab_lesson:
@@ -5751,10 +6063,10 @@ with tab_lesson:
     )
     if st.session_state.get("_lesson_resumed_title") and _has_draft:
         st.caption(f"عدت إلى آخر جذاذة: {st.session_state._lesson_resumed_title}")
-    if st.session_state.get("_lesson_advanced") == "next" and not _has_draft:
-        st.caption("الدرس التالي صار محدداً. راجعه، ثم اضغط ابنِ المسودة.")
-    elif st.session_state.get("_lesson_advanced") == "end" and not _has_draft:
-        st.caption("هذا آخر درس في قائمة هذا المستوى. اختر درساً آخر، أو اكتبه بنفسك.")
+    if not _has_draft and st.session_state.get("_lesson_advanced") in ("next", "axis", "axis_end", "end", "empty", "custom", "manual"):
+        _adv_html = _next_lesson_html(st.session_state.get("_lesson_next_hint") or {"kind": st.session_state.get("_lesson_advanced")}, after_draft=False)
+        if _adv_html:
+            st.markdown(_adv_html, unsafe_allow_html=True)
     if not _has_draft:
         st.markdown(
             """<div class="paper-card">
@@ -5782,6 +6094,13 @@ with tab_lesson:
                 if st.session_state.get("prep_section") not in SECTIONS:
                     st.session_state.prep_section = prof("section") if prof("section") in SECTIONS else SECTION_NONE
                 prep_section = st.selectbox("شعبة هذه الحصة", SECTIONS, key="prep_section")
+            if not rebuild:
+                _propose_next_lesson()
+                _hint = st.session_state.get("_lesson_next_hint")
+                if _hint and not st.session_state.get("_lesson_advanced"):
+                    _hint_html = _next_lesson_html(_hint, after_draft=False)
+                    if _hint_html:
+                        st.markdown(_hint_html, unsafe_allow_html=True)
             hints = usable_hints(lesson_hints(prof("subject"), prep_grade, prep_section)) if prof("subject").strip() and prof("subject") != SUBJECT_CHOICES[0] else {}
             hint_sig = f"{prof('subject')}|{prep_grade}|{prep_section}"
             if not prof("subject").strip() or prof("subject") == SUBJECT_CHOICES[0]:
@@ -5845,6 +6164,22 @@ with tab_lesson:
                 else:
                     st.session_state._apply_prep_grade = True
                     st.session_state.pop("_lesson_advanced", None)
+                    st.session_state.pop("_lesson_next_hint", None)
+                    _hints_now = usable_hints(lesson_hints(prof("subject"), prep_grade, prep_section))
+                    _axis_now = str(prep_axis or "").strip()
+                    _title_now = str(prep_title or "").strip()
+                    _custom_now = True
+                    if _hints_now:
+                        if _axis_now in _hints_now and _title_now in (_hints_now.get(_axis_now) or []):
+                            _custom_now = False
+                        elif len(_hints_now) == 1:
+                            _only = next(iter(_hints_now))
+                            if _title_now in (_hints_now.get(_only) or []):
+                                _axis_now = _only
+                                _custom_now = False
+                    st.session_state._lesson_pending_progress = {
+                        "axis": _axis_now, "lesson": _title_now, "custom": _custom_now,
+                    }
                     _sec = prep_section if prep_grade not in NO_SECTION_GRADES else SECTION_NONE
                     _level = prep_grade if prep_grade in NO_SECTION_GRADES or _sec in ("", SECTION_NONE) else f"{prep_grade} {_sec}"
                     bits = [
@@ -5873,6 +6208,22 @@ with tab_lesson:
         lesson_attach = st.checkbox("إرفاق صور الصفحات كملحق", key="lesson_attach")
         color_picker_ui("lesson")
         preview_lesson(LANG, lesson_attach)
+        _built_ref = _built_lesson_ref()
+        _built_parts = _sig_parts(_built_ref.get("sig")) or (
+            prof("subject"),
+            st.session_state.get("prep_grade") or prof("grade"),
+            st.session_state.get("prep_section") or SECTION_NONE,
+        )
+        _next_step = _next_lesson_step(
+            _built_parts[0],
+            _built_parts[1],
+            _built_parts[2],
+            _built_ref.get("axis"),
+            _built_ref.get("lesson"),
+        )
+        _next_html = _next_lesson_html(_next_step, after_draft=True)
+        if _next_html:
+            st.markdown(_next_html, unsafe_allow_html=True)
         n1, n2 = st.columns(2)
         if n1.button("حضّر الحصة التالية", type="primary", use_container_width=True, key="next_lesson"):
             _advance_lesson_pick()
@@ -5881,7 +6232,7 @@ with tab_lesson:
             st.session_state.pop("lesson_deck", None)
             st.session_state.pop("_lesson_resumed_title", None)
             st.rerun()
-        n2.caption("تبقى المادة والمستوى والمدة. ينتقل الاختيار إلى الدرس التالي في البرنامج.")
+        n2.caption("تبقى المادة والمستوى والمدة. الاختيار ينتقل، والمسودة تُبنى بعد موافقتك.")
         _lesson_edit_open = bool(st.session_state.get("_shots_chat_lesson"))
         with st.expander("عدّل بالكلام", expanded=_lesson_edit_open):
             st.caption("اكتب التعديل كما تقوله لزميل: أضف مثالاً، اختصر التمهيد، غيّر التقويم.")
