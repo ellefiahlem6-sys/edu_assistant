@@ -2,6 +2,7 @@ import base64
 import functools
 import hashlib
 import hmac
+import html
 import io
 import json
 import logging
@@ -1042,6 +1043,7 @@ def init_db():
     c.execute("""CREATE TABLE IF NOT EXISTS login_codes (email TEXT PRIMARY KEY, code_hash TEXT, expires TEXT, attempts INTEGER, sent_at TEXT)""")
     c.execute("""CREATE TABLE IF NOT EXISTS app_meta (k TEXT PRIMARY KEY, v TEXT)""")
     c.execute("""CREATE TABLE IF NOT EXISTS payments (id TEXT PRIMARY KEY, email TEXT, plan TEXT, amount INTEGER, method TEXT, status TEXT, provider_id TEXT, created TEXT, confirmed TEXT)""")
+    c.execute("""CREATE TABLE IF NOT EXISTS voices (id TEXT PRIMARY KEY, email TEXT, kind TEXT, note TEXT, named INTEGER, display_name TEXT, created TEXT, reply TEXT, replied TEXT, seen INTEGER DEFAULT 0)""")
     if not using_pg():
         try:
             c.execute("ALTER TABLE accounts ADD COLUMN profile TEXT")
@@ -1216,6 +1218,7 @@ def delete_account_data(email):
     conn.execute("DELETE FROM sessions WHERE owner=?", (email,))
     conn.execute("DELETE FROM login_codes WHERE email=?", (email,))
     conn.execute("DELETE FROM payments WHERE email=?", (email,))
+    conn.execute("DELETE FROM voices WHERE email=?", (email,))
     conn.commit()
     conn.close()
 
@@ -1534,6 +1537,13 @@ try:
     _pay_schema.close()
 except Exception:
     log.exception("pay schema")
+try:
+    _voice_schema = db()
+    _voice_schema.execute("""CREATE TABLE IF NOT EXISTS voices (id TEXT PRIMARY KEY, email TEXT, kind TEXT, note TEXT, named INTEGER, display_name TEXT, created TEXT, reply TEXT, replied TEXT, seen INTEGER DEFAULT 0)""")
+    _voice_schema.commit()
+    _voice_schema.close()
+except Exception:
+    log.exception("voice schema")
 
 # =====================================================================
 # المفتاح وعميل OpenAI
@@ -3164,6 +3174,171 @@ def subscription_box(key):
             st.error("تعذر تأكيد الدفع. أعد المحاولة أو استعمل التحويل.")
 
 
+VOICE_LABELS = {"like": "أعجبني", "dislike": "لم يعجبني", "problem": "واجهت مشكلة"}
+VOICE_NOTE_MAX = 400
+VOICE_DAY_CAP = 5
+
+
+def save_voice(email, kind, note, named, display_name):
+    email = (email or "").strip().lower()
+    kind = kind if kind in VOICE_LABELS else ""
+    note = (note or "").strip()[:VOICE_NOTE_MAX]
+    if not email or not kind:
+        return False, "اختر أعجبني أو لم يعجبني أو واجهت مشكلة."
+    today = datetime.now().date().isoformat()
+    try:
+        conn = db()
+        n = conn.execute(
+            "SELECT COUNT(*) FROM voices WHERE email=? AND created LIKE ?",
+            (email, today + "%"),
+        ).fetchone()[0]
+        if n >= VOICE_DAY_CAP:
+            conn.close()
+            return False, "وصلت حد رسائل اليوم. مكتبك كما هو، ويمكنك الإرسال غداً."
+        conn.execute(
+            "INSERT INTO voices (id, email, kind, note, named, display_name, created, reply, replied, seen) VALUES (?,?,?,?,?,?,?,?,?,?)",
+            (
+                uuid.uuid4().hex,
+                email,
+                kind,
+                note,
+                1 if named else 0,
+                (display_name or "").strip() if named else "",
+                datetime.now().isoformat(timespec="seconds"),
+                "",
+                "",
+                0,
+            ),
+        )
+        conn.commit()
+        conn.close()
+        try:
+            notify_voice_mail(email, kind, note, named, display_name)
+        except Exception:
+            log.exception("notify_voice_mail")
+        return True, ""
+    except Exception:
+        log.exception("save_voice")
+        return False, "تعذر حفظ صوتك الآن. أعد المحاولة بعد قليل."
+
+
+def my_voices(email):
+    email = (email or "").strip().lower()
+    if not email:
+        return []
+    try:
+        conn = db()
+        rows = conn.execute(
+            "SELECT id, kind, note, named, created, reply, replied FROM voices WHERE email=? ORDER BY created DESC LIMIT 8",
+            (email,),
+        ).fetchall()
+        conn.close()
+        return rows
+    except Exception:
+        log.exception("my_voices")
+        return []
+
+
+def admin_voices():
+    try:
+        conn = db()
+        rows = conn.execute(
+            "SELECT id, email, kind, note, named, display_name, created, reply, replied FROM voices ORDER BY created DESC LIMIT 40"
+        ).fetchall()
+        conn.close()
+        return rows
+    except Exception:
+        log.exception("admin_voices")
+        return []
+
+
+def reply_voice(voice_id, reply):
+    reply = (reply or "").strip()[:VOICE_NOTE_MAX]
+    if not voice_id or not reply:
+        return False
+    try:
+        conn = db()
+        conn.execute(
+            "UPDATE voices SET reply=?, replied=?, seen=0 WHERE id=?",
+            (reply, datetime.now().isoformat(timespec="seconds"), voice_id),
+        )
+        conn.commit()
+        conn.close()
+        return True
+    except Exception:
+        log.exception("reply_voice")
+        return False
+
+
+def mark_voices_seen(email):
+    email = (email or "").strip().lower()
+    if not email:
+        return
+    try:
+        conn = db()
+        conn.execute("UPDATE voices SET seen=1 WHERE email=? AND reply<>''", (email,))
+        conn.commit()
+        conn.close()
+    except Exception:
+        log.exception("mark_voices_seen")
+
+
+def voice_box():
+    st.divider()
+    st.subheader("صوت الأستاذ")
+    st.caption("قل ما أعجبك، أو ما لم يعجبك، أو المشكلة التي واجهتك. تصلنا الرسالة، ونرد عليك هنا. لا تظهر للأساتذة الآخرين.")
+    email = (user.get("email") or "").strip().lower()
+    if not email:
+        st.info("ادخل ببريدك لترسل صوتك ويصلك الرد.")
+        return
+    if st.session_state.pop("_voice_sent", False):
+        st.success("وصل صوتك. مكتبك كما هو.")
+    if st.session_state.pop("_voice_clear", False):
+        st.session_state["voice_note"] = ""
+    kind = st.radio(
+        "ماذا تريد أن تقول؟",
+        ["like", "dislike", "problem"],
+        format_func=lambda k: VOICE_LABELS[k],
+        horizontal=True,
+        key="voice_kind",
+    )
+    st.text_area(
+        "جملة واحدة إن شئت",
+        key="voice_note",
+        height=90,
+        max_chars=VOICE_NOTE_MAX,
+        placeholder="مثال: التصوير صار واضحاً، أو لم أجد درس هذا الأسبوع.",
+    )
+    named_label = st.radio("الإرسال", ["باسمي", "بلا اسم"], horizontal=True, key="voice_named")
+    if st.button("أرسل صوتك", type="primary", key="voice_send", use_container_width=True):
+        ok, err = save_voice(
+            email,
+            kind,
+            st.session_state.get("voice_note", ""),
+            named_label == "باسمي",
+            prof("name"),
+        )
+        if ok:
+            st.session_state["_voice_clear"] = True
+            st.session_state["_voice_sent"] = True
+            st.rerun()
+        else:
+            st.error(err)
+    rows = my_voices(email)
+    if rows:
+        st.caption("رسائلك الأخيرة")
+        for _id, kind, note, named, created, reply, replied in rows:
+            who = "باسمك" if named else "بلا اسم"
+            when = (created or "").replace("T", " ")[:16]
+            line = f"{VOICE_LABELS.get(kind, kind)} · {who} · {when}"
+            st.markdown(f"**{line}**")
+            if note:
+                st.write(note)
+            if reply:
+                st.info(f"رد المكتب: {reply}")
+        mark_voices_seen(email)
+
+
 # =====================================================================
 # الحد الشهري
 # =====================================================================
@@ -4324,15 +4499,101 @@ def _send_login_mail_smtp(email, code, sender):
         smtp.send_message(msg)
 
 
-def send_login_mail(email, code):
-    if not mail_ready():
+def send_app_mail(to_email, subject, text, html_body):
+    to_email = (to_email or "").strip()
+    if not mail_ready() or not to_email:
         return False
     sender = mail_from()
     if brevo_key():
-        _send_login_mail_brevo(email, code, sender)
+        payload = json.dumps({
+            "sender": {"name": "مكتبي البيداغوجي", "email": sender},
+            "to": [{"email": to_email}],
+            "subject": subject,
+            "textContent": text,
+            "htmlContent": html_body,
+        }).encode("utf-8")
+        req = urllib.request.Request(
+            "https://api.brevo.com/v3/smtp/email",
+            data=payload,
+            headers={
+                "accept": "application/json",
+                "content-type": "application/json",
+                "api-key": brevo_key(),
+            },
+            method="POST",
+        )
+        try:
+            with urllib.request.urlopen(req, timeout=20) as resp:
+                if resp.status >= 300:
+                    raise RuntimeError("mail api")
+        except urllib.error.HTTPError as e:
+            raise RuntimeError("mail api") from e
+        return True
+    msg = EmailMessage()
+    msg["Subject"] = subject
+    msg["From"] = formataddr(("مكتبي البيداغوجي", sender))
+    msg["To"] = to_email
+    msg.set_content(text)
+    msg.add_alternative(html_body, subtype="html")
+    host = _setting("SMTP_HOST", "").strip()
+    port = int(_setting("SMTP_PORT", "587") or "587")
+    user = _setting("SMTP_USER", "").strip()
+    password = _setting("SMTP_PASSWORD", "")
+    use_tls = _setting("SMTP_TLS", "1").strip() != "0"
+    if port == 465:
+        smtp = smtplib.SMTP_SSL(host, port, timeout=20)
     else:
-        _send_login_mail_smtp(email, code, sender)
+        smtp = smtplib.SMTP(host, port, timeout=20)
+    with smtp:
+        smtp.ehlo()
+        if port != 465 and use_tls:
+            smtp.starttls()
+            smtp.ehlo()
+        if user:
+            smtp.login(user, password)
+        smtp.send_message(msg)
     return True
+
+
+def send_login_mail(email, code):
+    return send_app_mail(
+        email,
+        "رمز الدخول إلى مكتبك البيداغوجي",
+        _login_mail_text(code),
+        _login_mail_html(code),
+    )
+
+
+def voice_inbox():
+    return _first_setting("ADMIN_EMAIL", "CONTACT_EMAIL").strip().lower()
+
+
+def notify_voice_mail(email, kind, note, named, display_name):
+    inbox = voice_inbox()
+    if not inbox:
+        return False
+    label = VOICE_LABELS.get(kind, kind)
+    who = (display_name or "").strip() if named else "بلا اسم"
+    body_note = (note or "").strip() or "بلا جملة إضافية."
+    text = (
+        "وصل صوت أستاذ إلى مكتبك البيداغوجي.\n"
+        f"النوع: {label}\n"
+        f"الإرسال: {who}\n"
+        f"بريد الأستاذ: {email}\n"
+        f"الرسالة: {body_note}\n"
+        "الرد يكون من لوحة المشرف داخل التطبيق.\n"
+    )
+    html_body = (
+        "<div dir='rtl' style='font-family:Tahoma,Arial,sans-serif;color:#1a2744;line-height:1.7'>"
+        "<p>وصل صوت أستاذ إلى مكتبك البيداغوجي.</p>"
+        f"<p>النوع: {html.escape(label)}</p>"
+        f"<p>الإرسال: {html.escape(who)}</p>"
+        f"<p>بريد الأستاذ: {html.escape(email)}</p>"
+        f"<p>الرسالة: {html.escape(body_note)}</p>"
+        "<p>الرد يكون من لوحة المشرف داخل التطبيق.</p>"
+        "</div>"
+    )
+    return send_app_mail(inbox, "صوت أستاذ: " + label, text, html_body)
 
 
 def request_login_code(email):
@@ -4479,6 +4740,7 @@ PRIVACY_TEXT = """
 - نحفظ بريدك وملفك البيداغوجي ومحادثاتك لنوفّر لك الخدمة وتجدها لاحقاً.
 - الدخول بالبريد يتم برمز قصير نرسله إلى بريدك. لا نطلب كلمة سر.
 - عند الاشتراك نحفظ مدة الدفع ومرجع العملية. لا نحفظ رقم بطاقتك. الدفع يتم على صفحة Flouci أو بتحويل تكتبه أنت.
+- صوت الأستاذ يُحفظ مع بريدك، ويصل إلى بريد المكتب لنقرأه ونرد عليك داخل مكتبك. إن اخترت بلا اسم، لا يظهر اسمك للأساتذة الآخرين. لا نعرض أصوات الأساتذة علناً.
 - قائمة أسماء القسم تُحفظ في جلستك فقط ولا تُرسَل للذكاء الاصطناعي إلا إذا اخترت أن يقرأ الاسم من الورقة. اختر «حسب ترتيب الرفع» لإبقاء الأسماء عندك. لا تُدخل معطيات حساسة أخرى عن التلاميذ.
 - مخرجات الذكاء الاصطناعي قد تحتوي أخطاء: راجع كل جذاذة وامتحان وعلامة قبل اعتمادها.
 - يمكنك في أي وقت حذف كل بياناتك من القائمة الجانبية (زر «احذف بياناتي»).
@@ -5199,6 +5461,22 @@ with st.sidebar:
                         if activate_payment(pay_id):
                             st.success("فُعّل الاشتراك.")
                             st.rerun()
+                voices = admin_voices()
+                st.write(f"أصوات الأساتذة: {len(voices)}")
+                for voice_id, email, kind, note, named, display_name, created, reply, replied in voices:
+                    who = display_name if named and display_name else "بلا اسم"
+                    st.caption(f"{created} · {email} · {VOICE_LABELS.get(kind, kind)} · {who}")
+                    if note:
+                        st.write(note)
+                    if reply:
+                        st.caption(f"رد سابق: {reply}")
+                    st.text_area("رد المكتب", key=f"admin_voice_reply_{voice_id}", height=70, max_chars=VOICE_NOTE_MAX)
+                    if st.button("أرسل الرد", key=f"admin_voice_send_{voice_id}", use_container_width=True):
+                        if reply_voice(voice_id, st.session_state.get(f"admin_voice_reply_{voice_id}", "")):
+                            st.success("وصل الرد إلى مكتب الأستاذ.")
+                            st.rerun()
+                        else:
+                            st.error("اكتب الرد ثم أرسله.")
                 _ev = events_summary()
                 if _ev:
                     _df = pd.DataFrame(_ev, columns=["أستاذ", "النوع", "نجاح", "رموز", "الوقت", "الخطأ"])
@@ -5321,6 +5599,7 @@ def profile_ui():
             st.success("تم حفظ ملفك ✅")
         else:
             st.info("أنت زائر: التعديلات مطبّقة في هذه الجلسة فقط. ادخل ببريدك لحفظ ملفك.")
+    voice_box()
 
 
 with tab_profile:
