@@ -1,15 +1,22 @@
 import base64
 import functools
 import hashlib
+import hmac
 import io
 import json
 import logging
 import math
 import os
 import re
+import secrets
+import smtplib
 import sqlite3
+import urllib.error
+import urllib.request
 import uuid
-from datetime import datetime
+from email.message import EmailMessage
+from email.utils import formataddr
+from datetime import datetime, timedelta
 from typing import Literal, Optional
 
 import pandas as pd
@@ -1010,7 +1017,7 @@ def using_pg():
 def db():
     if using_pg():
         return PgConn(database_url())
-    return sqlite3.connect(DB_PATH)
+    return sqlite3.connect(DB_PATH, timeout=30)
 
 
 def init_db():
@@ -1023,6 +1030,8 @@ def init_db():
     c.execute("""CREATE TABLE IF NOT EXISTS grade_sets (owner TEXT PRIMARY KEY, data TEXT)""")
     c.execute("""CREATE TABLE IF NOT EXISTS sessions (token TEXT PRIMARY KEY, owner TEXT, email TEXT, display TEXT, lesson_chat TEXT, exam_chat TEXT, created TEXT)""")
     c.execute("""CREATE TABLE IF NOT EXISTS events (ts TEXT, owner TEXT, kind TEXT, model TEXT, ok INTEGER, ms INTEGER, tokens INTEGER, err TEXT)""")
+    c.execute("""CREATE TABLE IF NOT EXISTS login_codes (email TEXT PRIMARY KEY, code_hash TEXT, expires TEXT, attempts INTEGER, sent_at TEXT)""")
+    c.execute("""CREATE TABLE IF NOT EXISTS app_meta (k TEXT PRIMARY KEY, v TEXT)""")
     if not using_pg():
         try:
             c.execute("ALTER TABLE accounts ADD COLUMN profile TEXT")
@@ -1193,6 +1202,7 @@ def delete_account_data(email):
     conn.execute("DELETE FROM grade_sets WHERE owner=?", (email,))
     conn.execute("DELETE FROM accounts WHERE email=?", (email,))
     conn.execute("DELETE FROM sessions WHERE owner=?", (email,))
+    conn.execute("DELETE FROM login_codes WHERE email=?", (email,))
     conn.commit()
     conn.close()
 
@@ -3847,19 +3857,265 @@ def preview_exam(lang, meta, target, attach):
 # =====================================================================
 # الدخول
 # =====================================================================
+def login_pepper():
+    conn = db()
+    row = conn.execute("SELECT v FROM app_meta WHERE k=?", ("login_pepper",)).fetchone()
+    if row and row[0]:
+        conn.close()
+        return row[0]
+    pepper = secrets.token_hex(32)
+    conn.execute("DELETE FROM app_meta WHERE k=?", ("login_pepper",))
+    conn.execute("INSERT INTO app_meta (k, v) VALUES (?,?)", ("login_pepper", pepper))
+    conn.commit()
+    conn.close()
+    return pepper
+
+
+def code_hash(code):
+    return hmac.new(login_pepper().encode(), code.encode(), hashlib.sha256).hexdigest()
+
+
+def _first_setting(*names):
+    for name in names:
+        value = _setting(name, "").strip()
+        if value:
+            return value
+    return ""
+
+
+def mail_from():
+    return _first_setting("MAIL_FROM", "SMTP_FROM", "SENDER_EMAIL", "BREVO_FROM", "FROM_EMAIL")
+
+
+def brevo_key():
+    return _first_setting("BREVO_API_KEY", "BREVO_KEY")
+
+
+def mail_ready():
+    sender = mail_from()
+    if not sender:
+        return False
+    if brevo_key():
+        return True
+    return bool(_setting("SMTP_HOST", "").strip())
+
+
+def _login_mail_text(code):
+    return (
+        "رمز الدخول إلى مكتبك البيداغوجي: " + code + "\n"
+        "صالح لمدة 10 دقائق.\n"
+        "إن لم تطلب هذا الرمز، تجاهل الرسالة.\n"
+    )
+
+
+def _login_mail_html(code):
+    return (
+        "<div dir='rtl' style='font-family:Tahoma,Arial,sans-serif;color:#1a2744;line-height:1.7'>"
+        "<p>رمز الدخول إلى مكتبك البيداغوجي:</p>"
+        "<p style='font-size:28px;letter-spacing:4px;font-weight:700'>" + code + "</p>"
+        "<p>صالح لمدة 10 دقائق.</p>"
+        "<p>إن لم تطلب هذا الرمز، تجاهل الرسالة.</p>"
+        "</div>"
+    )
+
+
+def _send_login_mail_brevo(email, code, sender):
+    payload = json.dumps({
+        "sender": {"name": "مكتبي البيداغوجي", "email": sender},
+        "to": [{"email": email}],
+        "subject": "رمز الدخول إلى مكتبك البيداغوجي",
+        "textContent": _login_mail_text(code),
+        "htmlContent": _login_mail_html(code),
+    }).encode("utf-8")
+    req = urllib.request.Request(
+        "https://api.brevo.com/v3/smtp/email",
+        data=payload,
+        headers={
+            "accept": "application/json",
+            "content-type": "application/json",
+            "api-key": brevo_key(),
+        },
+        method="POST",
+    )
+    try:
+        with urllib.request.urlopen(req, timeout=20) as resp:
+            if resp.status >= 300:
+                raise RuntimeError("mail api")
+    except urllib.error.HTTPError as e:
+        raise RuntimeError("mail api") from e
+
+
+def _send_login_mail_smtp(email, code, sender):
+    msg = EmailMessage()
+    msg["Subject"] = "رمز الدخول إلى مكتبك البيداغوجي"
+    msg["From"] = formataddr(("مكتبي البيداغوجي", sender))
+    msg["To"] = email
+    msg.set_content(_login_mail_text(code))
+    msg.add_alternative(_login_mail_html(code), subtype="html")
+    host = _setting("SMTP_HOST", "").strip()
+    port = int(_setting("SMTP_PORT", "587") or "587")
+    user = _setting("SMTP_USER", "").strip()
+    password = _setting("SMTP_PASSWORD", "")
+    use_tls = _setting("SMTP_TLS", "1").strip() != "0"
+    if port == 465:
+        smtp = smtplib.SMTP_SSL(host, port, timeout=20)
+    else:
+        smtp = smtplib.SMTP(host, port, timeout=20)
+    with smtp:
+        smtp.ehlo()
+        if port != 465 and use_tls:
+            smtp.starttls()
+            smtp.ehlo()
+        if user:
+            smtp.login(user, password)
+        smtp.send_message(msg)
+
+
+def send_login_mail(email, code):
+    if not mail_ready():
+        return False
+    sender = mail_from()
+    if brevo_key():
+        _send_login_mail_brevo(email, code, sender)
+    else:
+        _send_login_mail_smtp(email, code, sender)
+    return True
+
+
+def request_login_code(email):
+    email = (email or "").strip().lower()
+    if not EMAIL_RE.match(email):
+        return "bad"
+    conn = db()
+    row = conn.execute("SELECT sent_at FROM login_codes WHERE email=?", (email,)).fetchone()
+    conn.close()
+    if row and row[0]:
+        try:
+            sent = datetime.fromisoformat(row[0])
+        except ValueError:
+            sent = None
+        if sent and (datetime.now() - sent).total_seconds() < 60:
+            return "wait"
+    if not mail_ready():
+        return "fail"
+    code = f"{secrets.randbelow(1000000):06d}"
+    try:
+        send_login_mail(email, code)
+    except Exception:
+        log.exception("send_login_mail")
+        return "fail"
+    now = datetime.now()
+    hashed = code_hash(code)
+    conn = db()
+    conn.execute("DELETE FROM login_codes WHERE email=?", (email,))
+    conn.execute(
+        "INSERT INTO login_codes (email, code_hash, expires, attempts, sent_at) VALUES (?,?,?,?,?)",
+        (email, hashed, (now + timedelta(minutes=10)).isoformat(timespec="seconds"), 0,
+         now.isoformat(timespec="seconds")),
+    )
+    conn.commit()
+    conn.close()
+    return "sent"
+
+
+def confirm_login_code(email, code):
+    email = (email or "").strip().lower()
+    code = re.sub(r"\D", "", code or "")
+    hashed = code_hash(code) if len(code) == 6 else ""
+    conn = db()
+    row = conn.execute(
+        "SELECT code_hash, expires, attempts FROM login_codes WHERE email=?", (email,)
+    ).fetchone()
+    if not row:
+        conn.close()
+        return "expired"
+    stored, expires, attempts = row
+    try:
+        dead = datetime.fromisoformat(expires) < datetime.now()
+    except ValueError:
+        dead = True
+    if dead or int(attempts or 0) >= 5:
+        conn.execute("DELETE FROM login_codes WHERE email=?", (email,))
+        conn.commit()
+        conn.close()
+        return "expired"
+    if len(code) != 6 or not hmac.compare_digest(stored, hashed):
+        conn.execute("UPDATE login_codes SET attempts=? WHERE email=?", (int(attempts or 0) + 1, email))
+        conn.commit()
+        conn.close()
+        return "wrong"
+    conn.execute("DELETE FROM login_codes WHERE email=?", (email,))
+    conn.commit()
+    conn.close()
+    return "ok"
+
+
+def open_email_desk(email):
+    name = get_or_create_account(email)
+    st.session_state.clear()
+    st.session_state.user = {"email": email, "owner": email, "display": name}
+    st.session_state["_tok"] = session_create(st.session_state.user)
+    st.query_params["s"] = st.session_state["_tok"]
+    st.rerun()
+
+
 def email_box(key):
-    email = st.text_input("📧 بريدك الإلكتروني", key=f"email_{key}", placeholder="name@example.com")
-    if st.button("متابعة", type="primary", key=f"go_{key}"):
-        e = email.strip().lower()
-        if not EMAIL_RE.match(e):
-            st.error("اكتب بريداً إلكترونياً صحيحاً.")
+    pending = (st.session_state.get("login_pending") or "").strip().lower()
+    email = st.text_input(
+        "📧 بريدك الإلكتروني",
+        value=pending,
+        key=f"email_{key}",
+        placeholder="name@example.com",
+        disabled=bool(pending),
+    )
+    if not pending:
+        if st.button("أرسل الرمز", type="primary", key=f"go_{key}", use_container_width=True):
+            try:
+                status = request_login_code(email)
+            except Exception:
+                log.exception("request_login_code")
+                status = "fail"
+            if status == "sent":
+                st.session_state.login_pending = email.strip().lower()
+                st.rerun()
+            elif status == "wait":
+                st.warning("انتظر دقيقة قبل طلب رمز جديد.")
+            elif status == "bad":
+                st.error("اكتب بريداً إلكترونياً صحيحاً.")
+            else:
+                st.error("تعذر إرسال الرمز الآن. أعد المحاولة بعد قليل.")
+        return
+    st.caption("أرسلنا رمزاً من 6 أرقام إلى بريدك. صلاحيته 10 دقائق.")
+    code = st.text_input("الرمز", key=f"code_{key}", placeholder="000000", max_chars=6)
+    c1, c2 = st.columns(2)
+    if c1.button("ادخل", type="primary", key=f"code_go_{key}", use_container_width=True):
+        try:
+            status = confirm_login_code(pending, code)
+        except Exception:
+            log.exception("confirm_login_code")
+            status = "expired"
+        if status == "ok":
+            open_email_desk(pending)
+        elif status == "wrong":
+            st.error("الرمز غير صحيح.")
         else:
-            name = get_or_create_account(e)
-            st.session_state.clear()
-            st.session_state.user = {"email": e, "owner": e, "display": name}
-            st.session_state["_tok"] = session_create(st.session_state.user)
-            st.query_params["s"] = st.session_state["_tok"]
-            st.rerun()
+            st.session_state.login_pending = ""
+            st.error("انتهت صلاحية الرمز. اطلب رمزاً جديداً.")
+    if c2.button("بريد آخر", key=f"code_back_{key}", use_container_width=True):
+        st.session_state.login_pending = ""
+        st.rerun()
+    if st.button("أرسل رمزاً جديداً", key=f"code_again_{key}", use_container_width=True):
+        try:
+            status = request_login_code(pending)
+        except Exception:
+            log.exception("request_login_code")
+            status = "fail"
+        if status == "sent":
+            st.success("أرسلنا رمزاً جديداً.")
+        elif status == "wait":
+            st.warning("انتظر دقيقة قبل طلب رمز جديد.")
+        else:
+            st.error("تعذر إرسال الرمز الآن. أعد المحاولة بعد قليل.")
 
 
 PRIVACY_TEXT = """
@@ -3868,6 +4124,7 @@ PRIVACY_TEXT = """
 - أوراقك لا تُستخدم لتدريب عام.
 - يُرسَل نص طلباتك وصور الوثائق التي ترفعها إلى خدمة ذكاء اصطناعي خارجية (OpenAI) لمعالجتها فقط.
 - نحفظ بريدك وملفك البيداغوجي ومحادثاتك لنوفّر لك الخدمة وتجدها لاحقاً.
+- الدخول بالبريد يتم برمز قصير نرسله إلى بريدك. لا نطلب كلمة سر.
 - قائمة أسماء القسم تُحفظ في جلستك فقط ولا تُرسَل للذكاء الاصطناعي إلا إذا اخترت أن يقرأ الاسم من الورقة. اختر «حسب ترتيب الرفع» لإبقاء الأسماء عندك. لا تُدخل معطيات حساسة أخرى عن التلاميذ.
 - مخرجات الذكاء الاصطناعي قد تحتوي أخطاء: راجع كل جذاذة وامتحان وعلامة قبل اعتمادها.
 - يمكنك في أي وقت حذف كل بياناتك من القائمة الجانبية (زر «احذف بياناتي»).
@@ -4291,7 +4548,7 @@ if "user" not in st.session_state:
         st.query_params["s"] = st.session_state["_tok"]
         st.rerun()
     st.caption("بالدخول أنت توافق على سياسة الخصوصية، وتبقى مسؤولاً عن استعمال أسماء تلاميذك وفق ضوابط مؤسستك.")
-    st.markdown("**بريدك يحفظ مكتبك. بلا كلمة سر.**")
+    st.markdown("**بريدك يحفظ مكتبك. نرسل رمزاً قصيراً، بلا كلمة سر.**")
     email_box("landing")
     with st.expander("🔒 سياسة الخصوصية والاستعمال"):
         st.markdown(PRIVACY_TEXT)
