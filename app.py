@@ -4922,8 +4922,8 @@ def profile_ui():
 
     with st.expander("قلّد طريقتي: صوّر وثيقة سابقة أو اختر ملفها"):
         kind_label = st.radio("نوع الوثيقة", ["جذاذة", "امتحان"], horizontal=True, key="mimic_kind")
-        _mimic_cam = st.checkbox("فتح الكاميرا", key="mimic_cam_on")
-        imgs = sources_box("mimic", camera=_mimic_cam, camera_label="📸 صوّر الوثيقة", file_label="📁 أو اخترها من الصور والملفات")
+        st.caption("اضغط «صوّر الصفحة» وضع الورقة داخل الإطار. تحتها صور وملفات.")
+        imgs = capture_sources("mimic", file_label="📁 أو اختر صورة أو PDF أو أي ملف")
         if st.button("🔍 حلّل أسلوبي", key="mimic_go"):
             if not imgs:
                 st.warning("ارفع ملفاً واحداً على الأقل.")
