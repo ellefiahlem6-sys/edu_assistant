@@ -42,17 +42,26 @@ DEFAULT_VISION_MODEL = "gpt-6.1-terra"
 FALLBACK_MODEL = "gpt-4o"  # يُستعمل تلقائياً إن لم يتوفر النموذج في حسابك
 DB_PATH = os.environ.get("DB_PATH", "history.db")
 
-# ---- الحد الشهري المجاني. الدفع نفسه مؤجّل إلى ما بعد الإطلاق ----
+# ---- الحد الشهري. المجاني يبقى، والمدفوع يفتح سقفاً أعلى ----
 LIMITS_ENABLED = True
 LESSON_FREE = 12
 EXAM_FREE = 6
 PAPER_FREE = 30
+LESSON_PAID = 30
+EXAM_PAID = 15
+PAPER_PAID = 60
 GUEST_LESSON = 1
 GUEST_EXAM = 1
 GUEST_PAPER = 6
 PHOTO_KEEP_DAYS = 14
-LIMIT_DAY_MSG = "بلغت حد هذا الشهر. مكتبك محفوظ. للاشتراك ومتابعة التحضير والتصحيح، اترك بريدك."
+PAY_PLANS = {
+    "month": {"label": "شهر", "amount": 25, "days": 30, "millimes": 25000},
+    "quarter": {"label": "ثلاثة أشهر", "amount": 69, "days": 90, "millimes": 69000},
+    "year": {"label": "السنة الدراسية", "amount": 199, "days": 300, "millimes": 199000},
+}
+LIMIT_DAY_MSG = "بلغت حد هذا الشهر. مكتبك محفوظ. لمتابعة التحضير والتصحيح، اختر مدة الاشتراك."
 GUEST_LIMIT_MSG = "جرّبت المكتب. ادخل ببريدك ليحفظ عملك وتتابع التحضير والتصحيح."
+LIVE_APP_URL = "https://eduassistant-8boxaf6fetxfxaxkt6jqz6.streamlit.app"
 
 IMG_TYPES = ["png", "jpg", "jpeg"]
 DOC_TYPES = ["docx", "xlsx", "xls", "csv", "txt", "pdf", "pptx"]
@@ -1032,6 +1041,7 @@ def init_db():
     c.execute("""CREATE TABLE IF NOT EXISTS events (ts TEXT, owner TEXT, kind TEXT, model TEXT, ok INTEGER, ms INTEGER, tokens INTEGER, err TEXT)""")
     c.execute("""CREATE TABLE IF NOT EXISTS login_codes (email TEXT PRIMARY KEY, code_hash TEXT, expires TEXT, attempts INTEGER, sent_at TEXT)""")
     c.execute("""CREATE TABLE IF NOT EXISTS app_meta (k TEXT PRIMARY KEY, v TEXT)""")
+    c.execute("""CREATE TABLE IF NOT EXISTS payments (id TEXT PRIMARY KEY, email TEXT, plan TEXT, amount INTEGER, method TEXT, status TEXT, provider_id TEXT, created TEXT, confirmed TEXT)""")
     if not using_pg():
         try:
             c.execute("ALTER TABLE accounts ADD COLUMN profile TEXT")
@@ -1043,6 +1053,8 @@ def init_db():
         ("papers_used", "INTEGER DEFAULT 0"),
         ("usage_month", "TEXT"),
         ("grade_class", "TEXT"),
+        ("plan", "TEXT"),
+        ("paid_until", "TEXT"),
     ):
         try:
             c.execute(f"ALTER TABLE accounts ADD COLUMN {_col} {_decl}")
@@ -1203,6 +1215,7 @@ def delete_account_data(email):
     conn.execute("DELETE FROM accounts WHERE email=?", (email,))
     conn.execute("DELETE FROM sessions WHERE owner=?", (email,))
     conn.execute("DELETE FROM login_codes WHERE email=?", (email,))
+    conn.execute("DELETE FROM payments WHERE email=?", (email,))
     conn.commit()
     conn.close()
 
@@ -1509,6 +1522,18 @@ try:
     _schema.close()
 except Exception:
     pass
+try:
+    _pay_schema = db()
+    _pay_schema.execute("""CREATE TABLE IF NOT EXISTS payments (id TEXT PRIMARY KEY, email TEXT, plan TEXT, amount INTEGER, method TEXT, status TEXT, provider_id TEXT, created TEXT, confirmed TEXT)""")
+    for _col, _decl in (("plan", "TEXT"), ("paid_until", "TEXT")):
+        try:
+            _pay_schema.execute(f"ALTER TABLE accounts ADD COLUMN {_col} {_decl}")
+        except Exception:
+            pass
+    _pay_schema.commit()
+    _pay_schema.close()
+except Exception:
+    log.exception("pay schema")
 
 # =====================================================================
 # المفتاح وعميل OpenAI
@@ -2830,6 +2855,316 @@ def extract_grading_method(papers):
 
 
 # =====================================================================
+# الاشتراك والدفع
+# =====================================================================
+def app_url():
+    return (_setting("APP_URL", LIVE_APP_URL) or LIVE_APP_URL).rstrip("/")
+
+
+def flouci_public():
+    return (_setting("FLOUCI_PUBLIC", "") or _setting("FLOUCI_PUBLIC_KEY", "")).strip()
+
+
+def flouci_secret():
+    return (_setting("FLOUCI_SECRET", "") or _setting("FLOUCI_SECRET_KEY", "")).strip()
+
+
+def flouci_ready():
+    return bool(flouci_public() and flouci_secret())
+
+
+def pay_holder():
+    return _setting("PAY_HOLDER", "").strip()
+
+
+def pay_rib():
+    return _setting("PAY_RIB", "").strip()
+
+
+def pay_post():
+    return _setting("PAY_POST", "").strip()
+
+
+def transfer_ready():
+    return bool(pay_holder() and (pay_rib() or pay_post()))
+
+
+def _parse_day(value):
+    try:
+        return datetime.strptime(str(value or "")[:10], "%Y-%m-%d").date()
+    except ValueError:
+        return None
+
+
+def account_plan(email):
+    if not email:
+        return {"paid": False, "until": "", "plan": ""}
+    conn = db()
+    row = conn.execute("SELECT plan, paid_until FROM accounts WHERE email=?", (email,)).fetchone()
+    conn.close()
+    until = str(row[1] or "") if row else ""
+    day = _parse_day(until)
+    paid = bool(day and day >= datetime.now().date())
+    return {"paid": paid, "until": until if paid else "", "plan": str(row[0] or "") if row and paid else ""}
+
+
+def is_paid(email=None):
+    email = email or (st.session_state.get("user") or {}).get("email")
+    return account_plan(email)["paid"]
+
+
+def _class_list(raw):
+    raw = str(raw or "").strip()
+    if not raw:
+        return []
+    if raw.startswith("["):
+        try:
+            return [str(x).strip() for x in json.loads(raw) if str(x).strip()]
+        except ValueError:
+            return [raw]
+    return [raw]
+
+
+def class_cap():
+    return 2 if is_paid() else 1
+
+
+def new_pay_ref():
+    return "MK" + secrets.token_hex(3).upper()
+
+
+def save_payment(email, plan, method, status="pending", provider_id=""):
+    pay_id = new_pay_ref()
+    conn = db()
+    conn.execute(
+        "INSERT INTO payments (id, email, plan, amount, method, status, provider_id, created, confirmed) VALUES (?,?,?,?,?,?,?,?,?)",
+        (pay_id, email, plan, PAY_PLANS[plan]["amount"], method, status, provider_id, datetime.now().isoformat(timespec="seconds"), ""),
+    )
+    conn.commit()
+    conn.close()
+    return pay_id
+
+
+def payment_row(pay_id):
+    conn = db()
+    row = conn.execute(
+        "SELECT id, email, plan, amount, method, status, provider_id, created, confirmed FROM payments WHERE id=?",
+        (pay_id,),
+    ).fetchone()
+    conn.close()
+    return row
+
+
+def pending_payments():
+    conn = db()
+    rows = conn.execute(
+        "SELECT id, email, plan, amount, method, status, created FROM payments WHERE status=? ORDER BY created DESC",
+        ("pending",),
+    ).fetchall()
+    conn.close()
+    return rows
+
+
+def activate_payment(pay_id):
+    row = payment_row(pay_id)
+    if not row:
+        return False
+    email, plan = row[1], row[2]
+    if plan not in PAY_PLANS:
+        return False
+    current = account_plan(email)
+    start = datetime.now().date()
+    if current["paid"]:
+        start = _parse_day(current["until"]) or start
+    until = (start + timedelta(days=PAY_PLANS[plan]["days"])).isoformat()
+    conn = db()
+    conn.execute("UPDATE accounts SET plan=?, paid_until=? WHERE email=?", (plan, until, email))
+    conn.execute(
+        "UPDATE payments SET status=?, confirmed=? WHERE id=?",
+        ("paid", datetime.now().isoformat(timespec="seconds"), pay_id),
+    )
+    conn.commit()
+    conn.close()
+    return True
+
+
+def mark_payment(pay_id, status, provider_id=""):
+    conn = db()
+    if provider_id:
+        conn.execute("UPDATE payments SET status=?, provider_id=? WHERE id=?", (status, provider_id, pay_id))
+    else:
+        conn.execute("UPDATE payments SET status=? WHERE id=?", (status, pay_id))
+    conn.commit()
+    conn.close()
+
+
+def flouci_request(path, payload=None):
+    url = "https://developers.flouci.com/api/v2/" + path.lstrip("/")
+    data = None if payload is None else json.dumps(payload).encode("utf-8")
+    req = urllib.request.Request(
+        url,
+        data=data,
+        method="GET" if payload is None else "POST",
+        headers={
+            "Content-Type": "application/json",
+            "Authorization": "Bearer " + flouci_public() + ":" + flouci_secret(),
+        },
+    )
+    with urllib.request.urlopen(req, timeout=20) as resp:
+        return json.loads(resp.read().decode("utf-8"))
+
+
+def start_flouci_payment(email, plan):
+    pay_id = save_payment(email, plan, "flouci", "pending")
+    token = st.session_state.get("_tok") or ""
+    back = f"{app_url()}/?s={token}&pay={pay_id}"
+    body = {
+        "amount": str(PAY_PLANS[plan]["millimes"]),
+        "developer_tracking_id": pay_id,
+        "accept_card": True,
+        "success_link": back,
+        "fail_link": back,
+        "session_timeout_secs": 1800,
+    }
+    try:
+        res = flouci_request("generate_payment", body)
+    except Exception:
+        log.exception("flouci generate")
+        mark_payment(pay_id, "failed")
+        return None
+    result = (res or {}).get("result") or {}
+    link = result.get("link") or ""
+    provider_id = result.get("payment_id") or ""
+    if not link or not provider_id:
+        mark_payment(pay_id, "failed")
+        return None
+    mark_payment(pay_id, "pending", provider_id)
+    return {"id": pay_id, "link": link, "provider_id": provider_id}
+
+
+def verify_flouci_payment(pay_id):
+    row = payment_row(pay_id)
+    if not row:
+        return "missing"
+    if row[5] == "paid":
+        return "paid"
+    provider_id = row[6] or ""
+    if not provider_id or not flouci_ready():
+        return "wait"
+    try:
+        res = flouci_request("verify_payment/" + provider_id)
+    except Exception:
+        log.exception("flouci verify")
+        return "fail"
+    result = (res or {}).get("result") or {}
+    status = str(result.get("status") or "").upper()
+    amount = int(result.get("amount") or 0)
+    tracking = str(result.get("developer_tracking_id") or "")
+    if status == "SUCCESS" and amount == PAY_PLANS[row[2]]["millimes"] and tracking == pay_id:
+        activate_payment(pay_id)
+        return "paid"
+    if status in ("PENDING", "STARTED"):
+        return "wait"
+    return "fail"
+
+
+def handle_payment_return():
+    pay_id = str(st.query_params.get("pay") or "").strip()
+    provider_id = str(st.query_params.get("payment_id") or "").strip()
+    email = (st.session_state.get("user") or {}).get("email")
+    if not email or not pay_id:
+        return
+    row = payment_row(pay_id)
+    if not row or row[1] != email:
+        return
+    if provider_id and not row[6]:
+        mark_payment(pay_id, row[5] or "pending", provider_id)
+    status = verify_flouci_payment(pay_id)
+    if status == "paid":
+        st.session_state["_pay_ok"] = True
+        st.session_state["_need_pay"] = False
+        try:
+            del st.query_params["pay"]
+            if "payment_id" in st.query_params:
+                del st.query_params["payment_id"]
+        except Exception:
+            pass
+    elif status == "wait":
+        st.session_state["_pay_wait"] = pay_id
+    elif status == "fail":
+        st.session_state["_pay_fail"] = True
+
+
+def subscription_box(key):
+    email = (st.session_state.get("user") or {}).get("email")
+    if not email:
+        st.info(GUEST_LIMIT_MSG)
+        email_box("pay_" + key)
+        return
+    plan = account_plan(email)
+    if plan["paid"]:
+        st.success(f"اشتراكك سارٍ حتى {plan['until']}. مكتبك وحدّك الشهري محفوظان.")
+    st.markdown(
+        '<div class="desk-note"><strong>الاشتراك.</strong> 25 ديناراً للشهر، أو 69 لثلاثة أشهر، أو 199 للسنة الدراسية. مكتبك يبقى محفوظاً.</div>',
+        unsafe_allow_html=True,
+    )
+    chosen = st.radio(
+        "مدة الاشتراك",
+        ["month", "quarter", "year"],
+        format_func=lambda p: f"{PAY_PLANS[p]['label']} · {PAY_PLANS[p]['amount']} ديناراً",
+        horizontal=True,
+        key=f"pay_plan_{key}",
+    )
+    if flouci_ready():
+        if st.button("ادفع الآن", type="primary", key=f"pay_flouci_{key}", use_container_width=True):
+            started = start_flouci_payment(email, chosen)
+            if started:
+                st.session_state["_pay_link"] = started["link"]
+                st.session_state["_pay_wait"] = started["id"]
+                st.rerun()
+            else:
+                st.error("تعذر فتح صفحة الدفع الآن. يمكنك التحويل أو إعادة المحاولة بعد قليل.")
+        link = st.session_state.get("_pay_link")
+        if link:
+            st.link_button("افتح صفحة الدفع", link, use_container_width=True)
+            st.caption("بعد الدفع ارجع إلى هذه الصفحة. إن لم يُفتح الحد، اضغط تحقق من الدفع.")
+    if transfer_ready():
+        st.markdown("**أو حوّل المبلغ ثم اضغط أرسلت التحويل.**")
+        st.write(f"صاحب الحساب: {pay_holder()}")
+        if pay_rib():
+            st.write(f"الحساب البنكي: {pay_rib()}")
+        if pay_post():
+            st.write(f"الحساب البريدي: {pay_post()}")
+        pending = st.session_state.get("_pay_ref")
+        if not pending:
+            if st.button("جهّز رمز التحويل", key=f"pay_ref_{key}", use_container_width=True):
+                st.session_state["_pay_ref"] = save_payment(email, chosen, "transfer", "pending")
+                st.rerun()
+        else:
+            st.info(f"رمز التحويل: {pending}. اكتبه في خانة البيان.")
+            if st.button("أرسلت التحويل", key=f"pay_sent_{key}", use_container_width=True):
+                st.success("وصل طلبك. نفعّل الاشتراك بعد التأكد من وصول المبلغ. مكتبك محفوظ.")
+    if not flouci_ready() and not transfer_ready():
+        if st.button("اطلب الاشتراك", type="primary", key=f"pay_ask_{key}", use_container_width=True):
+            save_payment(email, chosen, "request", "pending")
+            st.success("وصل طلبك. مكتبك محفوظ، ونراسلك لإتمام الدفع.")
+        if CONTACT_EMAIL:
+            st.caption(f"للدعم: {CONTACT_EMAIL}")
+    wait_id = st.session_state.get("_pay_wait")
+    if wait_id and st.button("تحقق من الدفع", key=f"pay_check_{key}", use_container_width=True):
+        status = verify_flouci_payment(wait_id)
+        if status == "paid":
+            st.session_state["_pay_ok"] = True
+            st.session_state["_need_pay"] = False
+            st.session_state["_pay_wait"] = ""
+            st.rerun()
+        elif status == "wait":
+            st.warning("الدفع لم يكتمل بعد. إن كنت قد دفعت، انتظر قليلاً ثم أعد التحقق.")
+        else:
+            st.error("تعذر تأكيد الدفع. أعد المحاولة أو استعمل التحويل.")
+
+
+# =====================================================================
 # الحد الشهري
 # =====================================================================
 def _month_key():
@@ -2839,6 +3174,8 @@ def _month_key():
 def _quota_caps():
     u = st.session_state.user
     if u.get("email"):
+        if is_paid(u["email"]):
+            return {"lesson": LESSON_PAID, "exam": EXAM_PAID, "paper": PAPER_PAID}
         return {"lesson": LESSON_FREE, "exam": EXAM_FREE, "paper": PAPER_FREE}
     return {"lesson": GUEST_LESSON, "exam": GUEST_EXAM, "paper": GUEST_PAPER}
 
@@ -2882,13 +3219,20 @@ def require_quota(kind, n=1):
     if not LIMITS_ENABLED:
         return True
     if quota_left(kind) < n:
-        st.warning(LIMIT_DAY_MSG if st.session_state.user.get("email") else GUEST_LIMIT_MSG)
+        if st.session_state.user.get("email"):
+            st.session_state["_need_pay"] = True
+            st.warning(LIMIT_DAY_MSG)
+        else:
+            st.warning(GUEST_LIMIT_MSG)
         return False
     if kind == "paper" and st.session_state.user.get("email"):
-        locked = account_usage(st.session_state.user["email"]).get("grade_class") or ""
+        locked = _class_list(account_usage(st.session_state.user["email"]).get("grade_class"))
         current = str(st.session_state.get("class_name") or "").strip()
-        if locked and current and locked != current:
-            st.warning("تصحيح هذا الشهر لقسم واحد. أكمل القسم الذي بدأته، أو انتظر الشهر القادم.")
+        if current and current not in locked and len(locked) >= class_cap():
+            if class_cap() == 1:
+                st.warning("تصحيح هذا الشهر لقسم واحد. أكمل القسم الذي بدأته، أو انتظر الشهر القادم.")
+            else:
+                st.warning("تصحيح هذا الشهر لقسمين. أكمل القسمين اللذين بدأتهما، أو انتظر الشهر القادم.")
             return False
     return True
 
@@ -2905,10 +3249,14 @@ def consume_quota(kind, n=1):
         if kind == "paper":
             current = str(st.session_state.get("class_name") or "").strip()
             if current:
-                conn.execute(
-                    "UPDATE accounts SET grade_class=? WHERE email=? AND (grade_class IS NULL OR grade_class='')",
-                    (current, u["email"]),
-                )
+                row = conn.execute("SELECT grade_class FROM accounts WHERE email=?", (u["email"],)).fetchone()
+                classes = _class_list(row[0] if row else "")
+                if current not in classes and len(classes) < class_cap():
+                    classes.append(current)
+                    conn.execute(
+                        "UPDATE accounts SET grade_class=? WHERE email=?",
+                        (json.dumps(classes, ensure_ascii=False), u["email"]),
+                    )
         conn.commit()
         conn.close()
     else:
@@ -2922,9 +3270,12 @@ def quota_line():
     if not st.session_state.user.get("email"):
         return "تجربة الزائر: جذاذة واحدة، وفرض واحد، وتصحيح حتى 6 أوراق. بعدها يحفظ البريد مكتبك."
     left_l, left_e, left_p = quota_left("lesson"), quota_left("exam"), quota_left("paper")
+    paid = account_plan(st.session_state.user["email"])
     if left_l == 0 and left_e == 0 and left_p == 0:
         return LIMIT_DAY_MSG
     bits = []
+    if paid["paid"]:
+        bits.append(f"اشتراكك سارٍ حتى {paid['until']}.")
     if left_l <= 3:
         bits.append(f"بقي لك {left_l} جذاذات هذا الشهر.")
     if left_e <= 2:
@@ -2933,6 +3284,8 @@ def quota_line():
         bits.append(f"بقي لك تصحيح {left_p} أوراق هذا الشهر.")
     if bits:
         return " ".join(bits)
+    if paid["paid"]:
+        return "هذا الشهر: 30 جذاذة، و15 فرضاً، وتصحيح قسمين في حدود 60 ورقة."
     return "هذا الشهر: 12 جذاذة، و6 فروض، وتصحيح قسم واحد في حدود 30 ورقة."
 
 
@@ -4125,6 +4478,7 @@ PRIVACY_TEXT = """
 - يُرسَل نص طلباتك وصور الوثائق التي ترفعها إلى خدمة ذكاء اصطناعي خارجية (OpenAI) لمعالجتها فقط.
 - نحفظ بريدك وملفك البيداغوجي ومحادثاتك لنوفّر لك الخدمة وتجدها لاحقاً.
 - الدخول بالبريد يتم برمز قصير نرسله إلى بريدك. لا نطلب كلمة سر.
+- عند الاشتراك نحفظ مدة الدفع ومرجع العملية. لا نحفظ رقم بطاقتك. الدفع يتم على صفحة Flouci أو بتحويل تكتبه أنت.
 - قائمة أسماء القسم تُحفظ في جلستك فقط ولا تُرسَل للذكاء الاصطناعي إلا إذا اخترت أن يقرأ الاسم من الورقة. اختر «حسب ترتيب الرفع» لإبقاء الأسماء عندك. لا تُدخل معطيات حساسة أخرى عن التلاميذ.
 - مخرجات الذكاء الاصطناعي قد تحتوي أخطاء: راجع كل جذاذة وامتحان وعلامة قبل اعتمادها.
 - يمكنك في أي وقت حذف كل بياناتك من القائمة الجانبية (زر «احذف بياناتي»).
@@ -4573,6 +4927,7 @@ if "user" not in st.session_state:
     st.stop()
 
 user = st.session_state.user
+handle_payment_return()
 init_profile_state()
 if not isinstance(st.session_state.get("pf_exam_methods"), dict):
     st.session_state.pf_exam_methods = {}
@@ -4766,6 +5121,10 @@ with st.sidebar:
             st.rerun()
     if LIMITS_ENABLED:
         st.caption(quota_line())
+    if user.get("email"):
+        if st.button("الاشتراك", use_container_width=True):
+            st.session_state["_need_pay"] = True
+            st.rerun()
 
     st.divider()
     st.subheader("📋 بيانات المادة")
@@ -4832,6 +5191,14 @@ with st.sidebar:
                 accs, n_chats = admin_stats()
                 st.write(f"عدد الأساتذة: {len(accs)} — عدد المحادثات: {n_chats}")
                 st.dataframe(pd.DataFrame(accs, columns=["البريد", "الاستعمال", "التسجيل"]), use_container_width=True)
+                pending = pending_payments()
+                st.write(f"طلبات الدفع المعلّقة: {len(pending)}")
+                for pay_id, email, plan, amount, method, status, created in pending:
+                    st.caption(f"{pay_id} · {email} · {PAY_PLANS.get(plan, {}).get('label', plan)} · {amount} د · {method} · {created}")
+                    if st.button("فعّل هذا الاشتراك", key=f"admin_pay_{pay_id}", use_container_width=True):
+                        if activate_payment(pay_id):
+                            st.success("فُعّل الاشتراك.")
+                            st.rerun()
                 _ev = events_summary()
                 if _ev:
                     _df = pd.DataFrame(_ev, columns=["أستاذ", "النوع", "نجاح", "رموز", "الوقت", "الخطأ"])
@@ -4847,6 +5214,13 @@ with st.sidebar:
 # =====================================================================
 if LIMITS_ENABLED:
     st.markdown(f'<div class="desk-note"><strong>حد هذا الشهر.</strong> {quota_line()}</div>', unsafe_allow_html=True)
+if st.session_state.pop("_pay_ok", False):
+    st.success("تم الدفع. اشتراكك مفعّل، ومكتبك محفوظ.")
+if st.session_state.pop("_pay_fail", False):
+    st.error("تعذر تأكيد الدفع. أعد المحاولة أو استعمل التحويل.")
+if user.get("email") and (st.session_state.get("_need_pay") or quota_left("lesson") == 0 or quota_left("exam") == 0 or quota_left("paper") == 0):
+    with st.expander("الاشتراك ومتابعة العمل", expanded=True):
+        subscription_box("desk")
 st.markdown(
     '<div class="desk-note">جذاذاتك وفروضك وعلاماتك تبقى ما دام حسابك موجوداً. صور أوراق التلاميذ تُحفظ 14 يوماً ثم تُحذف. أوراقك لا تُستخدم لتدريب عام.</div>',
     unsafe_allow_html=True,
