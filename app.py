@@ -4185,8 +4185,15 @@ def preview_lesson(lang, attach):
 
     # ---- عرض الدرس على الشاشة ----
     import hashlib
-    st.markdown("#### عرض الدرس على الشاشة")
-    st.caption("الشرائح للتلاميذ. تُبنى بضغطة واحدة، ثم تبقى هنا. بناؤها يُحسب من حد الجذاذات.")
+    st.markdown(
+        """<div class="paper-card">
+        <div class="paper-kicker">شاشة القسم</div>
+        <h3>الجذاذة لك. الشرائح للتلاميذ.</h3>
+        <p>عدّلها قبل العرض. القرار يبقى لك.</p>
+        </div>""",
+        unsafe_allow_html=True,
+    )
+    st.caption("الشرائح تُبنى بضغطة واحدة، ثم تبقى هنا. بناؤها يُحسب من حد الجذاذات.")
     _h = hashlib.md5(json.dumps(d, sort_keys=True, ensure_ascii=False).encode("utf-8")).hexdigest()
     if st.button("اعرض الدرس على الشاشة", key="show_slides", use_container_width=True):
         if require_quota("lesson"):
@@ -4831,7 +4838,7 @@ section[data-testid="stSidebar"] { direction: rtl; }
 [data-testid="stHeader"], [data-testid="stToolbar"] { direction: ltr; }
 [data-testid="stTextInput"] input, [data-testid="stTextArea"] textarea { text-align: right; }
 .land-cards {
-  display: grid; grid-template-columns: repeat(3, minmax(0, 1fr)); gap: 12px; margin: 0 0 18px; }
+  display: grid; grid-template-columns: repeat(2, minmax(0, 1fr)); gap: 12px; margin: 0 0 18px; }
 .land-card {
   background: #fff; border: 1px solid #eadfce; border-radius: 16px; padding: 16px 16px 14px; }
 .land-card strong { display: block; color: #1a2744 !important; font-size: 18px; margin-bottom: 6px; }
@@ -4855,6 +4862,7 @@ section[data-testid="stSidebar"] { direction: rtl; }
   background: #fffaf3; border-right: 4px solid #8E1B2C; }
 .paper-card .paper-kicker { color: #8E1B2C !important; font-weight: 700; font-size: 13px; }
 .paper-card h3 { color: #1a2744 !important; margin: 4px 0 8px; }
+.paper-card p { color: #5c5346 !important; margin: 0 0 8px; }
 .ready-strip {
   background: #fff; border: 1px solid #eadfce; border-right: 4px solid #8E1B2C;
   border-radius: 14px; padding: 12px 16px; margin: 8px 0 14px; }
@@ -5251,6 +5259,7 @@ if "user" not in st.session_state:
         </div>
         <div class="land-cards">
         <div class="land-card"><strong>الجذاذة</strong><p>المستوى والدرس من البرنامج. المسودة تخرج جاهزة، واسمك على الورقة.</p></div>
+        <div class="land-card"><strong>شاشة القسم</strong><p>من الجذاذة تخرج شرائح قصيرة. تعدّلها، ثم تعرضها للتلاميذ.</p></div>
         <div class="land-card"><strong>الفرض وسلّمه</strong><p>الأجزاء والنقاط التي تحددها، ومعها عناصر الإجابة نقطة بنقطة.</p></div>
         <div class="land-card"><strong>تصحيح الأوراق</strong><p>تصوّر الورقة بكاميرا الهاتف، وتراجع العلامة قبل اعتمادها.</p></div>
         </div>""",
@@ -5746,6 +5755,15 @@ with tab_lesson:
         st.caption("الدرس التالي صار محدداً. راجعه، ثم اضغط ابنِ المسودة.")
     elif st.session_state.get("_lesson_advanced") == "end" and not _has_draft:
         st.caption("هذا آخر درس في قائمة هذا المستوى. اختر درساً آخر، أو اكتبه بنفسك.")
+    if not _has_draft:
+        st.markdown(
+            """<div class="paper-card">
+            <div class="paper-kicker">شاشة القسم</div>
+            <h3>بعد مراجعة الجذاذة تظهر شاشة القسم.</h3>
+            <p>الشرائح للتلاميذ، والجذاذة تبقى ورقتك.</p>
+            </div>""",
+            unsafe_allow_html=True,
+        )
 
     def _lesson_form(rebuild=False):
         with st.container(border=True):
