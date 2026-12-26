@@ -4069,7 +4069,7 @@ def email_box(key):
         disabled=bool(pending),
     )
     if not pending:
-        if st.button("أرسل الرمز", type="primary", key=f"go_{key}", use_container_width=True):
+        if st.button("أرسل الرمز", key=f"go_{key}", use_container_width=True):
             try:
                 status = request_login_code(email)
             except Exception:
@@ -4181,6 +4181,19 @@ st.html(
 st.markdown("""<style>
 :root { --ink:#1a2744; --paper:#f4efe6; --red:#8E1B2C; --red-d:#6d1220; --gold:#c4a35a; }
 .stApp { background: var(--paper); color: #1c1917; }
+[data-testid="stMain"], [data-testid="stMainBlockContainer"],
+section[data-testid="stSidebar"] { direction: rtl; }
+[data-testid="stHeader"], [data-testid="stToolbar"] { direction: ltr; }
+[data-testid="stTextInput"] input, [data-testid="stTextArea"] textarea { text-align: right; }
+.land-cards {
+  display: grid; grid-template-columns: repeat(3, minmax(0, 1fr)); gap: 12px; margin: 0 0 18px; }
+.land-card {
+  background: #fff; border: 1px solid #eadfce; border-radius: 16px; padding: 16px 16px 14px; }
+.land-card strong { display: block; color: #1a2744 !important; font-size: 18px; margin-bottom: 6px; }
+.land-card p { margin: 0; color: #5c5346 !important; font-size: 15px; line-height: 1.7; }
+.land-mail {
+  background: #fff; border: 1px solid #eadfce; border-radius: 16px; padding: 14px 16px 6px; margin: 8px 0 12px; }
+.hero-card { border-bottom: 3px solid #c4a35a; }
 .desk-hero {
   background: #1a2744; color: #f6f1e8; border-radius: 20px; padding: 22px 24px 18px;
   margin: 4px 0 16px; border-bottom: 3px solid #c4a35a; }
@@ -4408,6 +4421,8 @@ label, label p, [data-testid="stWidgetLabel"], [data-testid="stWidgetLabel"] p,
   .grade-step span { font-size: 13px; }
   .stButton > button { min-height: 52px !important; }
   .phone-shot-main { min-height: 68px; font-size: 22px; }
+  .land-cards { grid-template-columns: 1fr; }
+  .hero-card h1 { font-size: 28px !important; }
 }
 [data-baseweb="input"] > div, [data-baseweb="textarea"] > div, [data-baseweb="select"] > div {
   background: #fff !important; border-radius: 10px !important; }
@@ -4450,6 +4465,9 @@ section[data-testid="stSidebar"] textarea {
 [data-testid="stMarkdownContainer"] .hero-card h1 {
   color: #f6f1e8 !important; }
 [data-testid="stMarkdownContainer"] .hero-card div:first-child { color: #c4a35a !important; }
+[data-testid="stMarkdownContainer"] .land-card strong,
+[data-testid="stMarkdownContainer"] .land-mail strong { color: #1a2744 !important; }
+[data-testid="stMarkdownContainer"] .land-card p { color: #5c5346 !important; }
 [data-testid="stMarkdownContainer"] .desk-hero,
 [data-testid="stMarkdownContainer"] .desk-hero p,
 [data-testid="stMarkdownContainer"] .desk-hero span,
@@ -4534,21 +4552,21 @@ if "user" not in st.session_state:
         <div style="color:#c4a35a;font-weight:700;font-size:13px">من السابعة أساسي إلى البكالوريا · كل الاختصاصات</div>
         <h1 style="color:#ffffff !important;margin:8px 0 6px;font-size:34px">مكتبك البيداغوجي</h1>
         <p style="margin:0;font-size:18px;line-height:1.7;color:#f6f1e8 !important">حضّر حصتك. القرار يبقى لك.</p>
+        </div>
+        <div class="land-cards">
+        <div class="land-card"><strong>الجذاذة</strong><p>المستوى والدرس من البرنامج. المسودة تخرج جاهزة، واسمك على الورقة.</p></div>
+        <div class="land-card"><strong>الفرض وسلّمه</strong><p>الأجزاء والنقاط التي تحددها، ومعها عناصر الإجابة نقطة بنقطة.</p></div>
+        <div class="land-card"><strong>تصحيح الأوراق</strong><p>تصوّر الورقة بكاميرا الهاتف، وتراجع العلامة قبل اعتمادها.</p></div>
         </div>""",
         unsafe_allow_html=True,
     )
-    c1, c2, c3 = st.columns(3)
-    c1.info("**الجذاذة**\n\nالمستوى والدرس من البرنامج. المسودة تخرج جاهزة، واسمك على الورقة.")
-    c2.info("**الفرض وسلّمه**\n\nالأجزاء والنقاط التي تحددها، ومعها عناصر الإجابة نقطة بنقطة.")
-    c3.info("**تصحيح الأوراق**\n\nتصوّر الورقة بكاميرا الهاتف، وتراجع العلامة قبل اعتمادها.")
-    st.divider()
     if st.button("ادخل إلى مكتبك", type="primary", use_container_width=True):
         st.session_state.user = {"email": None, "owner": "guest:" + str(uuid.uuid4()), "display": "الأستاذ(ة)"}
         st.session_state["_tok"] = session_create(st.session_state.user)
         st.query_params["s"] = st.session_state["_tok"]
         st.rerun()
     st.caption("بالدخول أنت توافق على سياسة الخصوصية، وتبقى مسؤولاً عن استعمال أسماء تلاميذك وفق ضوابط مؤسستك.")
-    st.markdown("**بريدك يحفظ مكتبك. نرسل رمزاً قصيراً، بلا كلمة سر.**")
+    st.markdown('<div class="land-mail"><strong>بريدك يحفظ مكتبك. نرسل رمزاً قصيراً، بلا كلمة سر.</strong></div>', unsafe_allow_html=True)
     email_box("landing")
     with st.expander("🔒 سياسة الخصوصية والاستعمال"):
         st.markdown(PRIVACY_TEXT)
