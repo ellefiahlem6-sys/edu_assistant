@@ -5134,6 +5134,57 @@ button[kind="primary"], [data-testid="stBaseButton-primary"] { min-height: 56px 
 @media (max-width: 768px) {
   .stButton > button { width: 100%; }
 }
+html, body, .stApp, [data-testid="stAppViewContainer"], [data-testid="stMain"] {
+  color-scheme: light !important; }
+.stApp, [data-testid="stAppViewContainer"], [data-testid="stHeader"] {
+  background: #f4efe6 !important; color: #1a2744 !important; }
+section[data-testid="stSidebar"],
+section[data-testid="stSidebar"] > div,
+[data-testid="stSidebarContent"] {
+  background: #1a2744 !important; }
+[data-testid="stTextInput"] input,
+[data-testid="stTextArea"] textarea,
+[data-testid="stNumberInput"] input,
+[data-testid="stDateInput"] input,
+[data-baseweb="input"], [data-baseweb="input"] > div,
+[data-baseweb="base-input"],
+[data-baseweb="textarea"], [data-baseweb="textarea"] > div,
+[data-baseweb="select"] > div {
+  background-color: #fff !important;
+  color: #1a2744 !important;
+  -webkit-text-fill-color: #1a2744 !important;
+  caret-color: #1a2744 !important; }
+[data-testid="stTextInput"] input::placeholder,
+[data-testid="stTextArea"] textarea::placeholder,
+[data-baseweb="input"] input::placeholder,
+[data-baseweb="textarea"] textarea::placeholder {
+  color: #5c5346 !important;
+  -webkit-text-fill-color: #5c5346 !important;
+  opacity: 1 !important; }
+[data-baseweb="select"] span, [data-baseweb="select"] div {
+  color: #1a2744 !important; -webkit-text-fill-color: #1a2744 !important; }
+[data-baseweb="popover"], [data-baseweb="menu"], ul[role="listbox"], [role="option"] {
+  background: #fff !important; color: #1a2744 !important; }
+[role="option"] span, [role="option"] div { color: #1a2744 !important; }
+[data-testid="stMain"] .stButton > button:not([kind="primary"]):not([data-testid="stBaseButton-primary"]),
+[data-testid="stMain"] .stButton > button:not([kind="primary"]):not([data-testid="stBaseButton-primary"]) p,
+[data-testid="stMain"] .stButton > button:not([kind="primary"]):not([data-testid="stBaseButton-primary"]) span {
+  background: #fff !important; color: #1a2744 !important; }
+[data-testid="stMain"] label, [data-testid="stMain"] label p,
+[data-testid="stMain"] [data-testid="stWidgetLabel"] p,
+[data-testid="stMain"] [data-testid="stMarkdownContainer"] p {
+  color: #1a2744 !important; }
+section[data-testid="stSidebar"] [data-baseweb="select"] span,
+section[data-testid="stSidebar"] [data-baseweb="select"] div,
+section[data-testid="stSidebar"] input,
+section[data-testid="stSidebar"] textarea {
+  color: #1a2744 !important; -webkit-text-fill-color: #1a2744 !important; }
+section[data-testid="stSidebar"] .stButton > button,
+section[data-testid="stSidebar"] .stButton > button p,
+section[data-testid="stSidebar"] .stButton > button span {
+  background: #fff !important;
+  color: #1a2744 !important;
+  -webkit-text-fill-color: #1a2744 !important; }
 </style>""", unsafe_allow_html=True)
 
 st.html(
