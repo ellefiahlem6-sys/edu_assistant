@@ -966,13 +966,18 @@ def paper_pdf(data, key):
 
 
 def download_pair(docx_data, stem, key, word_label="⬇️ Word", pdf_label="📕 PDF", primary=False):
+    def _paper_saved():
+        if key == "lesson":
+            mark_first_paper()
+
     c1, c2 = st.columns(2)
     c1.download_button(word_label, docx_data, f"{stem}.docx", DOCX_MIME,
-                       type="primary" if primary else "secondary", use_container_width=True, key=f"dl_docx_{key}")
+                       type="primary" if primary else "secondary", use_container_width=True,
+                       key=f"dl_docx_{key}", on_click=_paper_saved)
     pdf = paper_pdf(docx_data, key)
     if pdf:
         c2.download_button(pdf_label, pdf, f"{stem}.pdf", "application/pdf",
-                           use_container_width=True, key=f"dl_pdf_{key}")
+                           use_container_width=True, key=f"dl_pdf_{key}", on_click=_paper_saved)
     else:
         c2.button(pdf_label, disabled=True, use_container_width=True, key=f"dl_pdf_na_{key}",
                   help="تعذّر تجهيز PDF الآن. حمّل Word ثم احفظه PDF من Word.")
@@ -1313,7 +1318,35 @@ def _desk_snapshot():
         "grade_rows": _json_safe(st.session_state.get("grades") or []),
         "grade_pending": _pack_pending(st.session_state.get("_grade_pending")),
         "photo_saved_at": _photo_saved_at(),
+        "guide_done": bool(st.session_state.get("guide_done")),
+        "guide_visits": int(st.session_state.get("guide_visits") or 0),
     }
+
+
+def open_first_guide(desk):
+    done = bool((desk or {}).get("guide_done"))
+    visits = int((desk or {}).get("guide_visits") or 0)
+    st.session_state.guide_done = done
+    st.session_state.guide_visits = visits
+    if done or visits >= 2:
+        st.session_state.guide_active = False
+        return
+    st.session_state.guide_visits = visits + 1
+    st.session_state.guide_active = True
+
+
+def first_guide_on():
+    return bool(st.session_state.get("guide_active")) and not st.session_state.get("guide_done")
+
+
+def mark_first_paper():
+    st.session_state.guide_done = True
+    st.session_state.guide_active = False
+
+
+def show_first_guide(text):
+    if first_guide_on():
+        st.markdown(f'<div class="first-guide">{html.escape(text)}</div>', unsafe_allow_html=True)
 
 
 def _student_photos_present():
@@ -4394,7 +4427,9 @@ def preview_lesson(lang, attach, part="all"):
     set_accent(accent_for("lesson"))
     if identity_before_download("lesson"):
         data = create_lesson_doc(d, lang, doc_meta(), chat_images("lesson") if attach else None).getvalue()
-        st.caption("اختر الصيغة: Word للتعديل الحر، وPDF للطباعة كما راجعت الورقة.")
+        show_first_guide("عدّل ما لا يناسب قسمك، ثم حمّل الورقة. Word للتعديل، وPDF للطباعة.")
+        if not first_guide_on():
+            st.caption("اختر الصيغة: Word للتعديل الحر، وPDF للطباعة كما راجعت الورقة.")
         download_pair(data, f"Jadhatha_{safe_name(prof('subject'))}_{safe_name(grade_label())}", "lesson",
                       "⬇️ جذاذة Word", "📕 جذاذة PDF", primary=True)
 
@@ -4409,6 +4444,7 @@ def preview_lesson(lang, attach, part="all"):
         unsafe_allow_html=True,
     )
     st.caption("الشرائح تُبنى بضغطة واحدة، ثم تبقى هنا. بناؤها يُحسب من حد الجذاذات.")
+    show_first_guide("إن أردت، اعرض الدرس على الشاشة.")
     _h = hashlib.md5(json.dumps(d, sort_keys=True, ensure_ascii=False).encode("utf-8")).hexdigest()
     if st.button("اعرض الدرس على الشاشة", key="show_slides", use_container_width=True):
         if require_quota("lesson"):
@@ -5125,6 +5161,10 @@ try:
     .paper-card .paper-kicker { color: #8E1B2C !important; font-weight: 700; font-size: 13px; }
     .paper-card h3 { color: #1a2744 !important; margin: 4px 0 8px; }
     .paper-card p { color: #5c5346 !important; margin: 0 0 8px; }
+    .first-guide {
+      background: #fff; color: #1a2744 !important; border: 1px solid #eadfce;
+      border-right: 4px solid #c4a35a; border-radius: 14px; padding: 12px 16px;
+      margin: 8px 0 12px; font-size: 16px; line-height: 1.7; direction: rtl; text-align: right; }
     .ready-strip {
       background: #fff; border: 1px solid #eadfce; border-right: 4px solid #8E1B2C;
       border-radius: 14px; padding: 12px 16px; margin: 8px 0 14px; }
@@ -5397,6 +5437,7 @@ try:
     [data-testid="stMarkdownContainer"] .empty-desk p { color: #5c5346 !important; }
     [data-testid="stMarkdownContainer"] .paper-card .paper-kicker { color: #8E1B2C !important; }
     [data-testid="stMarkdownContainer"] .paper-card h3 { color: #1a2744 !important; }
+    [data-testid="stMarkdownContainer"] .first-guide { color: #1a2744 !important; }
     .stApp, [data-testid="stMarkdownContainer"] p { font-size: 16px; line-height: 1.7; }
     .stButton > button, [data-testid="stBaseButton-secondary"] { min-height: 48px !important; }
     button[kind="primary"], [data-testid="stBaseButton-primary"] { min-height: 56px !important; font-size: 18px !important; }
@@ -5651,6 +5692,7 @@ try:
         _pending_kept = _unpack_pending(_desk.get("grade_pending"))
         if (not _photos_old) and _pending_kept and _pending_kept.get("pages"):
             st.session_state._grade_pending = _pending_kept
+        open_first_guide(_desk)
     if st.session_state.pop("_apply_prep_grade", False):
         _pg = st.session_state.get("prep_grade")
         if _pg:
@@ -6212,7 +6254,10 @@ try:
         def _lesson_form(rebuild=False):
             with st.container(border=True):
                 st.markdown("#### بيانات الحصة")
-                st.caption("اختر المادة، ثم المستوى، ثم المحور، ثم الدرس. بعدها اضغط ابنِ المسودة.")
+                if first_guide_on() and not rebuild:
+                    show_first_guide("اختر المادة، ثم المستوى، ثم الدرس، ثم ابنِ المسودة.")
+                else:
+                    st.caption("اختر المادة، ثم المستوى، ثم المحور، ثم الدرس. بعدها اضغط ابنِ المسودة.")
                 if st.session_state.get("subj_pick") not in SUBJECT_CHOICES:
                     st.session_state.subj_pick = prof("subject") if prof("subject") in SUBJECT_CHOICES else SUBJECT_CHOICES[0]
                 st.selectbox("المادة", SUBJECT_CHOICES, key="subj_pick", on_change=pick_subject)
