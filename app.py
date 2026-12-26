@@ -4188,7 +4188,7 @@ def preview_lesson(lang, attach):
     st.markdown(
         """<div class="paper-card">
         <div class="paper-kicker">عرض الدرس</div>
-        <h3>الجذاذة ورقتك. العرض ما يراه التلميذ.</h3>
+        <h3>الجذاذة ورقتك.</h3>
         <p>عدّله قبل العرض. القرار يبقى لك.</p>
         </div>""",
         unsafe_allow_html=True,
@@ -5760,7 +5760,7 @@ with tab_lesson:
             """<div class="paper-card">
             <div class="paper-kicker">عرض الدرس</div>
             <h3>بعد مراجعة الجذاذة يظهر عرض الدرس.</h3>
-            <p>الجذاذة ورقتك. العرض ما يراه التلميذ.</p>
+            <p>الجذاذة ورقتك.</p>
             </div>""",
             unsafe_allow_html=True,
         )
