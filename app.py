@@ -37,11 +37,13 @@ logging.basicConfig(level=logging.INFO)
 log = logging.getLogger("edu-assistant")
 
 # النموذج الرئيسي (كتابة الجذاذات والامتحانات) ونموذج الصور (قراءة الأوراق والتصحيح).
-# يمكن تغييرهما بدون لمس الكود: أضف OPENAI_MODEL و OPENAI_VISION_MODEL في Secrets على Streamlit.
+# يمكن تغييرها بدون لمس الكود: أضف OPENAI_MODEL و OPENAI_VISION_MODEL و OPENAI_IMAGE_MODEL في Secrets على Streamlit.
 DEFAULT_MODEL = "gpt-6.1-sol"
 DEFAULT_VISION_MODEL = "gpt-6.1-terra"
-DEFAULT_IMAGE_MODEL = "gemini-nano-banana-2.1"
-IMAGE_MODEL_FALLBACKS = ("gemini-3.1-flash-image", "gemini-2.5-flash-image")
+DEFAULT_IMAGE_MODEL = "gpt-image-2.6-flare"
+IMAGE_MODEL_FALLBACKS = ("gpt-image-2.6-sunburst",)
+DEFAULT_IMAGE_QUALITY = "medium"
+DEFAULT_IMAGE_SIZE = "1536x1024"
 FALLBACK_MODEL = "gpt-4o"  # يُستعمل تلقائياً إن لم يتوفر النموذج في حسابك
 DB_PATH = os.environ.get("DB_PATH", "history.db")
 
@@ -4449,12 +4451,18 @@ show(0);
 </script></body></html>"""
 
 
-def gemini_key():
-    return _first_setting("GEMINI_API_KEY", "GOOGLE_API_KEY", "GEMINI_KEY", "GOOGLE_GENAI_API_KEY")
-
-
 def image_model_name():
-    return _setting("GEMINI_IMAGE_MODEL", DEFAULT_IMAGE_MODEL).strip() or DEFAULT_IMAGE_MODEL
+    return _setting("OPENAI_IMAGE_MODEL", DEFAULT_IMAGE_MODEL).strip() or DEFAULT_IMAGE_MODEL
+
+
+def image_quality():
+    quality = _setting("OPENAI_IMAGE_QUALITY", DEFAULT_IMAGE_QUALITY).strip().lower()
+    return quality if quality in {"low", "medium", "high"} else DEFAULT_IMAGE_QUALITY
+
+
+def image_size():
+    size = _setting("OPENAI_IMAGE_SIZE", DEFAULT_IMAGE_SIZE).strip().lower()
+    return size if size in {"1024x1024", "1536x1024", "1024x1536"} else DEFAULT_IMAGE_SIZE
 
 
 def approved_drawing_png(data):
@@ -4569,51 +4577,37 @@ def drawing_prompt(draft, lang, kind, wish):
     )
 
 
-def _gemini_image_from_response(payload):
-    for cand in payload.get("candidates") or []:
-        content = cand.get("content") or {}
-        for part in content.get("parts") or []:
-            blob = part.get("inlineData") or part.get("inline_data") or {}
-            data = blob.get("data")
-            if data:
-                return base64.b64decode(data)
-    return None
-
-
 def generate_lesson_drawing(prompt):
-    key = gemini_key()
-    if not key:
+    if not configured_key():
         raise RuntimeError("الرسم غير متاح الآن. جذاذتك وعرضك كما هما.")
+    client = get_client()
     models = [image_model_name()]
     for name in IMAGE_MODEL_FALLBACKS:
         if name not in models:
             models.append(name)
     last_error = None
     for model in models:
-        for modalities in (["IMAGE"], ["TEXT", "IMAGE"]):
-            body = {
-                "contents": [{"role": "user", "parts": [{"text": prompt}]}],
-                "generationConfig": {
-                    "responseModalities": modalities,
-                    "imageConfig": {"aspectRatio": "4:3", "imageSize": "1K"},
-                },
-            }
-            req = urllib.request.Request(
-                f"https://generativelanguage.googleapis.com/v1beta/models/{model}:generateContent",
-                data=json.dumps(body).encode("utf-8"),
-                headers={"Content-Type": "application/json", "x-goog-api-key": key},
-                method="POST",
+        import time as _t
+        _t0 = _t.time()
+        try:
+            result = client.images.generate(
+                model=model,
+                prompt=prompt,
+                size=image_size(),
+                quality=image_quality(),
             )
-            try:
-                with urllib.request.urlopen(req, timeout=90) as resp:
-                    payload = json.loads(resp.read().decode("utf-8"))
-                image = _gemini_image_from_response(payload)
-                if image:
-                    return image
-                last_error = RuntimeError("empty image")
-            except Exception as e:
-                last_error = e
-                log.warning("تعذر رسم الحصة بالنموذج %s", model)
+            raw = (result.data[0].b64_json or "") if result.data else ""
+            if not raw:
+                raise RuntimeError("empty image")
+            log_event("image", model, True, (_t.time() - _t0) * 1000, 0)
+            return base64.b64decode(raw)
+        except Exception as e:
+            last_error = e
+            log_event("image", model, False, (_t.time() - _t0) * 1000, 0, e)
+            log.warning("تعذر رسم الحصة بالنموذج %s", model)
+            if model != models[-1] and _model_unavailable(e):
+                continue
+            if model != models[-1]:
                 continue
     raise last_error or RuntimeError("تعذّر إكمال هذه الخطوة الآن. مكتبك محفوظ. أعد المحاولة بعد قليل.")
 
@@ -4651,7 +4645,7 @@ def lesson_drawing_ui(lang):
         </div>""",
         unsafe_allow_html=True,
     )
-    if not gemini_key():
+    if not configured_key():
         st.caption("الرسم غير متاح الآن. جذاذتك وعرضك كما هما.")
         return
     draw = d.get("drawing") if isinstance(d.get("drawing"), dict) else {}
@@ -5354,7 +5348,7 @@ PRIVACY_TEXT = """
 - صور أوراق التلاميذ تُحفظ 14 يوماً ثم تُحذف. العلامات تبقى.
 - أوراقك لا تُستخدم لتدريب عام.
 - يُرسَل نص طلباتك وصور الوثائق التي ترفعها إلى خدمة ذكاء اصطناعي خارجية (OpenAI) لمعالجتها فقط.
-- إن طلبت رسم الحصة، يُرسل وصف الرسم إلى خدمة صور خارجية (Gemini) لإنشائه فقط. الرسم لا يدخل الورقة ولا العرض قبل أن تعتمده.
+- إن طلبت رسم الحصة، يُرسل وصف الرسم إلى خدمة الذكاء الاصطناعي نفسها (OpenAI) لإنشائه فقط. الرسم لا يدخل الورقة ولا العرض قبل أن تعتمده.
 - نحفظ بريدك وملفك البيداغوجي ومحادثاتك لنوفّر لك الخدمة وتجدها لاحقاً.
 - الدخول بالبريد يتم برمز قصير نرسله إلى بريدك. لا نطلب كلمة سر.
 - عند الاشتراك نحفظ مدة الدفع ومرجع العملية. لا نحفظ رقم بطاقتك. الدفع يتم على صفحة Flouci أو بتحويل تكتبه أنت.
