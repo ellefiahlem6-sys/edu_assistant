@@ -32,6 +32,9 @@ from openai import OpenAI
 from pydantic import BaseModel
 
 from programmes import lesson_program, subject_taught
+from lang_titles import (
+    is_generic_axis, localize_hints, programme_title, same_title,
+)
 
 logging.basicConfig(level=logging.INFO)
 log = logging.getLogger("edu-assistant")
@@ -173,6 +176,8 @@ LABELS = {
         "total": "المجموع", "answer": "الإصلاح", "name": "الاسم واللقب", "cls": "القسم", "mark": "العدد",
         "partw": "الجزء", "grading": "جدول التنقيط", "luck": "بالتوفيق", "topic": "الموضوع",
         "lesson": "الدرس", "field": "مدار الاهتمام",
+        "school": "المعهد", "marks": "جدول النقط", "num": "ر.ت", "note": "الملاحظة",
+        "avg": "المعدل", "high": "الأعلى", "low": "الأدنى",
         "secret": "وثيقة الأستاذ — لا تُسلَّم للتلميذ",
         "mark_rules": "تُقبل كل إجابة تؤدّي المعنى نفسه. النقاط من مضاعفات 0.25، ولا تُمنح العلامة كاملة إلا إذا استوفى الجواب كل العناصر.",
         "elements": "عناصر الإجابة وتوزيع النقاط",
@@ -184,6 +189,8 @@ LABELS = {
         "total": "Total", "answer": "Corrigé", "name": "Nom et prénom", "cls": "Classe", "mark": "Note",
         "partw": "Partie", "grading": "Barème", "luck": "Bon travail", "topic": "Sujet",
         "lesson": "Leçon", "field": "Centre d'intérêt",
+        "school": "Établissement", "marks": "Tableau des notes", "num": "N°", "note": "Observation",
+        "avg": "Moyenne", "high": "Plus haute", "low": "Plus basse",
         "secret": "Document de l'enseignant — à ne pas remettre à l'élève",
         "mark_rules": "Toute formulation équivalente est acceptée. Les points sont des multiples de 0,25. La note complète n'est donnée que si tous les éléments sont présents.",
         "elements": "Éléments de réponse et répartition des points",
@@ -195,6 +202,8 @@ LABELS = {
         "total": "Total", "answer": "Answer", "name": "Full name", "cls": "Class", "mark": "Mark",
         "partw": "Part", "grading": "Marking grid", "luck": "Good luck", "topic": "Topic",
         "lesson": "Lesson", "field": "Theme",
+        "school": "School", "marks": "Mark sheet", "num": "No.", "note": "Comment",
+        "avg": "Average", "high": "Highest", "low": "Lowest",
         "secret": "Teacher's copy — do not give to the student",
         "mark_rules": "Any answer that carries the same meaning is accepted. Marks are in steps of 0.25. Full marks only when every element is present.",
         "elements": "Expected elements and mark breakdown",
@@ -786,18 +795,19 @@ def create_lesson_doc(data, lang, m, images=None):
 
 
 
-def create_grades_doc(rows, lang, m, class_name="", date_txt="", title="جدول النقط", show_note=False, stats=True):
+def create_grades_doc(rows, lang, m, class_name="", date_txt="", title="", show_note=False, stats=True):
     """rows: list of dicts {name, score, max, comment}. جدول مؤطر بسيط جاهز للطباعة."""
+    L = LABELS[lang]
     doc = new_doc()
-    add_par(doc, title, lang, "center", True, 16, after=6)
+    add_par(doc, title or L["marks"], lang, "center", True, 16, after=6)
     info = [x for x in (
-        f"المعهد: {m['school']}" if m.get("school") else "",
-        f"الأستاذ(ة): {m['teacher']}" if m.get("teacher") else "",
-        f"المادة: {m['subject']}", f"المستوى: {m['grade']}",
-        f"القسم: {class_name}" if class_name else "",
-        f"التاريخ: {date_txt}" if date_txt else "") if x]
+        f"{L['school']}: {m['school']}" if m.get("school") else "",
+        f"{L['prof']}: {m['teacher']}" if m.get("teacher") else "",
+        f"{L['subj']}: {m['subject']}", f"{L['level_']}: {m['grade']}",
+        f"{L['cls']}: {class_name}" if class_name else "",
+        f"{L['date']}: {date_txt}" if date_txt else "") if x]
     add_par(doc, "   |   ".join(info), lang, "center", False, 11, after=8)
-    heads = ["ر.ت", "الاسم واللقب", "العلامة"] + (["الملاحظة"] if show_note else [])
+    heads = [L["num"], L["name"], L["mark"]] + ([L["note"]] if show_note else [])
     widths = ([0.6, 3.0, 1.2, 1.8] if show_note else [0.7, 4.3, 1.6])
     t = make_table(doc, len(rows) + 1, widths, lang)
     for i, h in enumerate(heads):
@@ -813,7 +823,7 @@ def create_grades_doc(rows, lang, m, class_name="", date_txt="", title="جدول
         sc20 = [r["score"] / r["max"] * 20 for r in rows if r.get("score") not in (None, "") and r.get("max")]
         if sc20:
             spacer(doc, 8)
-            add_par(doc, f"المعدل /20: {sum(sc20) / len(sc20):.2f}   |   الأعلى: {max(sc20):.2f}   |   الأدنى: {min(sc20):.2f}", lang, "center", True, 11)
+            add_par(doc, f"{L['avg']} /20: {sum(sc20) / len(sc20):.2f}   |   {L['high']}: {max(sc20):.2f}   |   {L['low']}: {min(sc20):.2f}", lang, "center", True, 11)
     return finish(doc)
 
 
@@ -823,13 +833,14 @@ def create_class_report_doc(results, lang, m, class_name="", exam_title="", date
 
     def head(title):
         add_par(doc, title, lang, "center", True, 15, after=4)
+        L = LABELS[lang]
         info = [x for x in (
-            f"المعهد: {m['school']}" if m.get("school") else "",
-            f"الأستاذ(ة): {m['teacher']}" if m.get("teacher") else "",
-            f"المادة: {m['subject']}", f"المستوى: {m['grade']}",
-            f"القسم: {class_name}" if class_name else "",
-            f"الامتحان: {exam_title}" if exam_title else "",
-            f"التاريخ: {date_txt}" if date_txt else "") if x]
+            f"{L['school']}: {m['school']}" if m.get("school") else "",
+            f"{L['prof']}: {m['teacher']}" if m.get("teacher") else "",
+            f"{L['subj']}: {m['subject']}", f"{L['level_']}: {m['grade']}",
+            f"{L['cls']}: {class_name}" if class_name else "",
+            f"{L['topic']}: {exam_title}" if exam_title else "",
+            f"{L['date']}: {date_txt}" if date_txt else "") if x]
         add_par(doc, "   |   ".join(info), lang, "center", False, 10, after=8)
 
     head("نتائج القسم")
@@ -3610,7 +3621,13 @@ SUBJECT_FR = {
     "التربية الموسيقية": "Éducation musicale", "التربية البدنية": "Éducation physique",
 }
 SUBJECT_EN = {
-    "اللغة الإنجليزية": "English", "اللغة الفرنسية": "French", "اللغة العربية": "Arabic",
+    "التربية المدنية": "Civic education", "التربية الإسلامية": "Islamic education", "اللغة العربية": "Arabic",
+    "اللغة الفرنسية": "French", "اللغة الإنجليزية": "English", "الرياضيات": "Mathematics",
+    "علوم الحياة والأرض": "Life and Earth sciences", "الفيزياء": "Physics", "التاريخ": "History",
+    "الجغرافيا": "Geography", "الفلسفة": "Philosophy", "الإعلامية": "Computer science",
+    "التكنولوجيا": "Technology", "الاقتصاد": "Economics", "التصرف": "Management",
+    "التربية التشكيلية": "Visual arts", "التربية الموسيقية": "Music education",
+    "التربية البدنية": "Physical education",
 }
 GRADE_FR = {
     "السابعة أساسي": "7ème année", "الثامنة أساسي": "8ème année", "التاسعة أساسي": "9ème année",
@@ -3621,6 +3638,16 @@ SECTION_FR = {
     "جذع مشترك": "Tronc commun", "آداب": "Lettres", "رياضيات": "Mathématiques",
     "علوم تجريبية": "Sciences expérimentales", "علوم الإعلامية": "Sciences de l'informatique",
     "تقنية": "Technique", "اقتصاد وتصرف": "Économie et gestion", "رياضة": "Sport",
+}
+GRADE_EN = {
+    "السابعة أساسي": "7th year", "الثامنة أساسي": "8th year", "التاسعة أساسي": "9th year",
+    "الأولى ثانوي": "1st year", "الثانية ثانوي": "2nd year", "الثالثة ثانوي": "3rd year",
+    "البكالوريا": "Baccalaureate",
+}
+SECTION_EN = {
+    "جذع مشترك": "Common core", "آداب": "Arts", "رياضيات": "Mathematics",
+    "علوم تجريبية": "Experimental sciences", "علوم الإعلامية": "Computer science",
+    "تقنية": "Technical studies", "اقتصاد وتصرف": "Economics and management", "رياضة": "Sport",
 }
 
 
@@ -3687,6 +3714,14 @@ def usable_hints(hints):
     return {axis: list(lessons) for axis, lessons in hints.items() if lessons}
 
 
+def shown_hints(subject, grade, section=None):
+    return localize_hints(usable_hints(lesson_hints(subject, grade, section)), paper_language_for(grade))
+
+
+def shown_title(text, grade=None):
+    return programme_title(text, paper_language_for(grade))
+
+
 def _lesson_sig(subject=None, grade=None, section=None):
     subject = prof("subject") if subject is None else subject
     grade = grade or st.session_state.get("prep_grade") or prof("grade")
@@ -3705,10 +3740,12 @@ def _programme_sections(grade):
 def _match_lesson(hints, title, field=""):
     if not hints or not title:
         return None
-    if field in hints and title in (hints.get(field) or []):
-        return field
+    if field:
+        for axis, lessons in hints.items():
+            if same_title(axis, field) and any(same_title(title, item) for item in (lessons or [])):
+                return axis
     for axis, lessons in hints.items():
-        if title in (lessons or []):
+        if any(same_title(title, item) for item in (lessons or [])):
             return axis
     return None
 
@@ -3727,7 +3764,7 @@ def _find_lesson_programme(title, field="", subject=None, grade=None, section=No
     if subject and grade:
         axis = _match_lesson(usable_hints(lesson_hints(subject, grade, section)), title, field)
         if axis:
-            return pack(subject, grade, section or SECTION_NONE, axis)
+            return pack(subject, grade, section or SECTION_NONE, shown_title(axis, grade))
     found = []
     seen = set()
     for subj in SUBJECT_CHOICES[1:]:
@@ -3740,7 +3777,7 @@ def _find_lesson_programme(title, field="", subject=None, grade=None, section=No
                 if key in seen:
                     continue
                 seen.add(key)
-                found.append(pack(subj, grd, sec, axis))
+                found.append(pack(subj, grd, sec, shown_title(axis, grd)))
                 break
     return found[0] if len(found) == 1 else None
 
@@ -3774,8 +3811,8 @@ def _apply_draft_programme(draft):
         return
     section = _focus_lesson_programme(saved.get("subject"), saved.get("grade"), saved.get("section") or SECTION_NONE)
     sig = _lesson_sig(saved.get("subject"), saved.get("grade"), section)
-    axis = str(saved.get("axis") or "")
-    lesson = str(saved.get("lesson") or "")
+    axis = shown_title(saved.get("axis") or "", saved.get("grade"))
+    lesson = shown_title(saved.get("lesson") or "", saved.get("grade"))
     if axis:
         st.session_state[f"prep_axis_pick|{sig}"] = axis
     if axis and lesson:
@@ -3828,13 +3865,14 @@ def paper_subject(lang=None):
 
 def paper_grade(lang=None):
     lang = lang or prof("language")
-    label = grade_label()
-    if lang != "الفرنسية":
-        return label
+    if lang == "العربية":
+        return grade_label()
+    grades = GRADE_FR if lang == "الفرنسية" else GRADE_EN
+    sections = SECTION_FR if lang == "الفرنسية" else SECTION_EN
     g, sec = prof("grade"), prof("section")
-    out = GRADE_FR.get(g, g)
+    out = grades.get(g, g)
     if g not in NO_SECTION_GRADES and sec not in ("", SECTION_NONE):
-        out = f"{out} {SECTION_FR.get(sec, sec)}"
+        out = f"{out} {sections.get(sec, sec)}"
     return out
 
 
@@ -4293,7 +4331,7 @@ def run_turn(kind, text, raw_files, system_fn, turn_cls, temperature, bill=False
                 axis = str(pending.get("axis") or "").strip()
                 if not pending.get("custom") and official:
                     data["title"] = official
-                    if axis and axis != "دروس البرنامج":
+                    if axis and not is_generic_axis(axis):
                         data["field"] = axis
                 _grade = st.session_state.get("prep_grade") or prof("grade")
                 _section = st.session_state.get("prep_section") or SECTION_NONE
@@ -5986,10 +6024,13 @@ try:
         if _desk.get("prep_section") in SECTIONS:
             st.session_state.prep_section = _desk["prep_section"]
         _sig = f"{st.session_state.get('pf_subject', '')}|{st.session_state.get('prep_grade') or st.session_state.get('pf_grade')}|{st.session_state.get('prep_section') or SECTION_NONE}"
-        if _desk.get("axis"):
-            st.session_state[f"prep_axis_pick|{_sig}"] = _desk["axis"]
-        if _desk.get("axis") and _desk.get("lesson"):
-            st.session_state[f"prep_lesson_pick|{_sig}|{_desk['axis']}"] = _desk["lesson"]
+        _saved_grade = _desk.get("prep_grade") or st.session_state.get("prep_grade") or st.session_state.get("pf_grade")
+        _saved_axis = shown_title(_desk.get("axis") or "", _saved_grade)
+        _saved_lesson = shown_title(_desk.get("lesson") or "", _saved_grade)
+        if _saved_axis:
+            st.session_state[f"prep_axis_pick|{_sig}"] = _saved_axis
+        if _saved_axis and _saved_lesson:
+            st.session_state[f"prep_lesson_pick|{_sig}|{_saved_axis}"] = _saved_lesson
         if isinstance(_desk.get("lesson_progress"), dict):
             st.session_state.lesson_progress = {
                 str(k): v for k, v in _desk["lesson_progress"].items() if isinstance(v, dict)
@@ -6388,19 +6429,26 @@ try:
 
 
     def _next_lesson_step(subject, grade, section, axis, lesson):
-        hints = usable_hints(lesson_hints(subject, grade, section))
+        hints = shown_hints(subject, grade, section)
         if not hints:
             return {"kind": "empty"}
         axes = list(hints)
-        generic = len(axes) == 1 and axes[0] == "دروس البرنامج"
+        generic = len(axes) == 1 and is_generic_axis(axes[0])
         if axis not in hints:
-            if generic:
+            matched_axis = next((name for name in axes if same_title(name, axis)), None)
+            if matched_axis:
+                axis = matched_axis
+            elif generic:
                 axis = axes[0]
             else:
                 return {"kind": "manual"}
         lessons = list(hints.get(axis) or [])
         if lesson not in lessons:
-            return {"kind": "custom"}
+            matched_lesson = next((item for item in lessons if same_title(item, lesson)), None)
+            if matched_lesson:
+                lesson = matched_lesson
+            else:
+                return {"kind": "custom"}
         if lessons.index(lesson) + 1 < len(lessons):
             return {"kind": "lesson", "axis": axis, "lesson": lessons[lessons.index(lesson) + 1], "generic": generic}
         if subject in MIXED_NEXT_SUBJECTS and not generic:
@@ -6463,13 +6511,17 @@ try:
         field = str(draft.get("field") or "").strip()
         grade = st.session_state.get("prep_grade") or prof("grade")
         section = st.session_state.get("prep_section") or SECTION_NONE
-        hints = usable_hints(lesson_hints(prof("subject"), grade, section))
+        hints = shown_hints(prof("subject"), grade, section)
         if title and hints:
-            if field in hints and title in (hints.get(field) or []):
-                return {"axis": field, "lesson": title, "custom": False, "sig": sig}
+            if field:
+                for axis, lessons in hints.items():
+                    if same_title(axis, field) and any(same_title(title, item) for item in (lessons or [])):
+                        shown_lesson = next(item for item in lessons if same_title(title, item))
+                        return {"axis": axis, "lesson": shown_lesson, "custom": False, "sig": sig}
             for axis, lessons in hints.items():
-                if title in (lessons or []):
-                    return {"axis": axis, "lesson": title, "custom": False, "sig": sig}
+                shown_lesson = next((item for item in (lessons or []) if same_title(title, item)), None)
+                if shown_lesson:
+                    return {"axis": axis, "lesson": shown_lesson, "custom": False, "sig": sig}
         axis = st.session_state.get(f"prep_axis_pick|{sig}")
         lesson = st.session_state.get(f"prep_lesson_pick|{sig}|{axis}") if axis else None
         if not axis and hints and len(hints) == 1:
@@ -6561,7 +6613,7 @@ try:
         axis_now = st.session_state.get(f"prep_axis_pick|{sig}")
         lesson_now = st.session_state.get(f"prep_lesson_pick|{sig}|{axis_now}") if axis_now else None
         if not axis_now:
-            hints = usable_hints(lesson_hints(prof("subject"), grade, section))
+            hints = shown_hints(prof("subject"), grade, section)
             if len(hints) == 1:
                 axis_now = next(iter(hints))
                 lesson_now = st.session_state.get(f"prep_lesson_pick|{sig}|{axis_now}")
@@ -6646,14 +6698,14 @@ try:
                         _hint_html = _next_lesson_html(_hint, after_draft=False)
                         if _hint_html:
                             st.markdown(_hint_html, unsafe_allow_html=True)
-                hints = usable_hints(lesson_hints(prof("subject"), prep_grade, prep_section)) if prof("subject").strip() and prof("subject") != SUBJECT_CHOICES[0] else {}
+                hints = shown_hints(prof("subject"), prep_grade, prep_section) if prof("subject").strip() and prof("subject") != SUBJECT_CHOICES[0] else {}
                 hint_sig = f"{prof('subject')}|{prep_grade}|{prep_section}"
                 if not prof("subject").strip() or prof("subject") == SUBJECT_CHOICES[0]:
                     st.info("اختر المادة أولاً. بعدها تظهر المحاور، ثم الدروس.")
                     prep_axis, prep_title = "", ""
                 elif hints:
                     axes = list(hints)
-                    generic_axis = len(axes) == 1 and axes[0] == "دروس البرنامج"
+                    generic_axis = len(axes) == 1 and is_generic_axis(axes[0])
                     if generic_axis:
                         st.caption("دروس البرنامج لهذا المستوى. اضغط الدرس، أو اكتبه إن أردت إضافة درس.")
                         prep_axis = axes[0]
@@ -6708,7 +6760,7 @@ try:
                         st.session_state._apply_prep_grade = True
                         st.session_state.pop("_lesson_advanced", None)
                         st.session_state.pop("_lesson_next_hint", None)
-                        _hints_now = usable_hints(lesson_hints(prof("subject"), prep_grade, prep_section))
+                        _hints_now = shown_hints(prof("subject"), prep_grade, prep_section)
                         _axis_now = str(prep_axis or "").strip()
                         _title_now = str(prep_title or "").strip()
                         _custom_now = True
@@ -6891,7 +6943,7 @@ try:
                 ex_duration = d1.selectbox("المدة", ["ساعة واحدة", "ساعتان", "3 ساعات", "4 ساعات"], key="ex_duration")
                 ex_total = d2.number_input("المجموع", min_value=1.0, max_value=100.0, value=20.0, step=1.0, key="ex_total")
                 ex_date = d3.date_input("التاريخ", datetime.now(), key="ex_date").strftime("%d/%m/%Y")
-                hints = usable_hints(lesson_hints(prof("subject"), exam_grade, exam_section))
+                hints = shown_hints(prof("subject"), exam_grade, exam_section)
                 lesson_choices = []
                 if not prof("subject").strip() or prof("subject") == SUBJECT_CHOICES[0]:
                     st.info("اختر المادة من صفحة الجذاذة أولاً. بعدها تظهر دروس الفرض.")
