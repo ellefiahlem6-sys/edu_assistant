@@ -4555,17 +4555,20 @@ def compose_drawing(image_bytes, title, labels, lang):
     return out.getvalue()
 
 
-def drawing_prompt(draft, lang, kind, wish):
+def drawing_prompt(draft, lang):
     notes = []
     for block in (draft.get("lesson_blocks") or [])[:4]:
         notes.append(f"{block.get('heading', '')}: {(block.get('content') or '')[:220]}")
+    subject = str(st.session_state.get("pf_subject") or prof("subject") or "").strip()
+    grade = str(st.session_state.get("prep_grade") or prof("grade") or "").strip()
     return (
         "Create one clean educational classroom illustration for a Tunisian middle-school or secondary lesson.\n"
+        f"Subject: {subject}\n"
+        f"Grade: {grade}\n"
         f"Lesson title: {draft.get('title') or ''}\n"
         f"Axis: {draft.get('field') or ''}\n"
         f"Lesson language: {lang}\n"
-        f"Drawing type: {kind}\n"
-        f"Teacher request: {wish or 'a simple diagram that helps explain this lesson'}\n"
+        "Teacher request: a simple diagram that helps explain this lesson.\n"
         "Lesson notes:\n" + "\n".join(notes) + "\n"
         "Rules:\n"
         "- Do not write any letters, words, numbers, labels, captions, watermarks, or logos in the image.\n"
@@ -4633,56 +4636,46 @@ def _drawing_allowed():
     return True
 
 
+def _build_lesson_drawing(lang, previous=None):
+    d = st.session_state.get("draft_lesson") or {}
+    labels_text = (previous or {}).get("labels_text")
+    if labels_text is None:
+        labels_text = western_digits(d.get("title") or "")
+    raw = generate_lesson_drawing(drawing_prompt(d, lang))
+    labels = [x.strip() for x in str(labels_text).splitlines() if x.strip()]
+    composed = compose_drawing(raw, d.get("title") or "", labels, lang)
+    tries = int((previous or {}).get("tries") or 0) + 1
+    _save_lesson_drawing({
+        "labels_text": labels_text,
+        "image": base64.b64encode(raw).decode("ascii"),
+        "composed": base64.b64encode(composed).decode("ascii"),
+        "approved": False,
+        "tries": tries,
+    })
+    if not (st.session_state.get("user") or {}).get("email"):
+        st.session_state.guest_draw_used = int(st.session_state.get("guest_draw_used", 0)) + 1
+
+
 def lesson_drawing_ui(lang):
     d = st.session_state.get("draft_lesson")
     if not d:
         return
-    st.markdown(
-        """<div class="paper-card">
-        <div class="paper-kicker">رسم الحصة</div>
-        <h3>إن احتجت رسماً، اطلبه هنا.</h3>
-        <p>مخطط أو خريطة صماء أو وضعية. لا يدخل الورقة ولا العرض قبل أن تعتمده.</p>
-        </div>""",
-        unsafe_allow_html=True,
-    )
     if not configured_key():
-        st.caption("الرسم غير متاح الآن. جذاذتك وعرضك كما هما.")
+        st.caption("إن احتجت رسماً لهذه الحصة: الرسم غير متاح الآن. جذاذتك وعرضك كما هما.")
         return
     draw = d.get("drawing") if isinstance(d.get("drawing"), dict) else {}
-    kind = st.selectbox("نوع الرسم", ["مخطط", "خريطة صماء", "وضعية", "رسم آخر"], key="draw_kind")
-    wish = st.text_input("ماذا تريد في الرسم (اختياري)", key="draw_wish", placeholder="مثال: دورة الماء بلا أسماء")
-    default_labels = draw.get("labels_text")
-    if default_labels is None:
-        default_labels = western_digits(d.get("title") or "")
     label_key = f"draw_labels_{st.session_state.get('chat_id_lesson', 'lesson')}"
-    if label_key not in st.session_state:
-        st.session_state[label_key] = default_labels
-    labels_text = st.text_area("عناوين على الرسم، عنوان في كل سطر", key=label_key, height=90)
-    if st.button("ابنِ الرسم", key="draw_build", use_container_width=True):
-        if _drawing_allowed():
-            with st.spinner("أجهّز الرسم..."):
-                try:
-                    raw = generate_lesson_drawing(drawing_prompt(d, lang, kind, wish.strip()))
-                    labels = [x.strip() for x in labels_text.splitlines() if x.strip()]
-                    composed = compose_drawing(raw, d.get("title") or "", labels, lang)
-                    tries = int(draw.get("tries") or 0) + 1
-                    _save_lesson_drawing({
-                        "kind": kind,
-                        "wish": wish.strip(),
-                        "labels_text": labels_text,
-                        "image": base64.b64encode(raw).decode("ascii"),
-                        "composed": base64.b64encode(composed).decode("ascii"),
-                        "approved": False,
-                        "tries": tries,
-                    })
-                    if not (st.session_state.get("user") or {}).get("email"):
-                        st.session_state.guest_draw_used = int(st.session_state.get("guest_draw_used", 0)) + 1
-                    st.rerun()
-                except Exception as e:
-                    log.exception("lesson drawing")
-                    st.error(friendly_error(e) if "الرسم غير متاح" not in str(e) else str(e))
-    draw = (st.session_state.get("draft_lesson") or {}).get("drawing")
-    if not isinstance(draw, dict) or not draw.get("composed"):
+    if not draw.get("composed"):
+        st.caption("إن احتجت رسماً لهذه الحصة.")
+        if st.button("ابنِ رسماً", key="draw_build", use_container_width=True):
+            if _drawing_allowed():
+                with st.spinner("أجهّز الرسم..."):
+                    try:
+                        _build_lesson_drawing(lang)
+                        st.rerun()
+                    except Exception as e:
+                        log.exception("lesson drawing")
+                        st.error(friendly_error(e) if "الرسم غير متاح" not in str(e) else str(e))
         return
     try:
         st.image(base64.b64decode(draw["composed"]), use_container_width=True)
@@ -4693,8 +4686,10 @@ def lesson_drawing_ui(lang):
         st.success("اعتمدت الرسم. يدخل الورقة والعرض.")
     else:
         st.caption("راجع الرسم والعناوين. لا يدخل الورقة ولا العرض قبل الاعتماد.")
-    c1, c2, c3 = st.columns(3)
-    if c1.button("حدّث العناوين", key="draw_relabel", use_container_width=True):
+    if label_key not in st.session_state:
+        st.session_state[label_key] = draw.get("labels_text") or western_digits(d.get("title") or "")
+    labels_text = st.text_area("عناوين على الرسم، عنوان في كل سطر", key=label_key, height=90)
+    if st.button("حدّث العناوين", key="draw_relabel", use_container_width=True):
         try:
             raw = base64.b64decode(draw.get("image") or "")
             labels = [x.strip() for x in labels_text.splitlines() if x.strip()]
@@ -4707,16 +4702,28 @@ def lesson_drawing_ui(lang):
         except Exception:
             log.exception("relabel drawing")
             st.error("تعذّر تحديث العناوين الآن. الرسم السابق محفوظ.")
-    if not draw.get("approved") and c2.button("اعتمد هذا الرسم", type="primary", key="draw_ok", use_container_width=True):
+    if not draw.get("approved") and st.button("اعتمد هذا الرسم", type="primary", key="draw_ok", use_container_width=True):
         draw["approved"] = True
         _save_lesson_drawing(draw)
         st.rerun()
-    if c3.button("احذف الرسم", key="draw_del", use_container_width=True):
+    if st.button("أعد الرسم", key="draw_again", use_container_width=True):
+        if _drawing_allowed():
+            with st.spinner("أجهّز الرسم..."):
+                try:
+                    previous = dict(draw)
+                    previous["labels_text"] = labels_text
+                    _build_lesson_drawing(lang, previous)
+                    st.session_state.pop(label_key, None)
+                    st.rerun()
+                except Exception as e:
+                    log.exception("redraw lesson")
+                    st.error(friendly_error(e) if "الرسم غير متاح" not in str(e) else str(e))
+    if st.button("احذف الرسم", key="draw_del", use_container_width=True):
         d = st.session_state.get("draft_lesson") or {}
         d.pop("drawing", None)
         st.session_state.draft_lesson = d
         save_draft(st.session_state["chat_id_lesson"], "lesson", d)
-        st.session_state.pop(f"draw_labels_{st.session_state.get('chat_id_lesson', 'lesson')}", None)
+        st.session_state.pop(label_key, None)
         st.rerun()
 
 
