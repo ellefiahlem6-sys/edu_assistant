@@ -40,6 +40,8 @@ log = logging.getLogger("edu-assistant")
 # يمكن تغييرهما بدون لمس الكود: أضف OPENAI_MODEL و OPENAI_VISION_MODEL في Secrets على Streamlit.
 DEFAULT_MODEL = "gpt-6.1-sol"
 DEFAULT_VISION_MODEL = "gpt-6.1-terra"
+DEFAULT_IMAGE_MODEL = "gemini-nano-banana-2.1"
+IMAGE_MODEL_FALLBACKS = ("gemini-3.1-flash-image", "gemini-2.5-flash-image")
 FALLBACK_MODEL = "gpt-4o"  # يُستعمل تلقائياً إن لم يتوفر النموذج في حسابك
 DB_PATH = os.environ.get("DB_PATH", "history.db")
 
@@ -765,6 +767,12 @@ def create_lesson_doc(data, lang, m, images=None):
     cell_text(t.cell(1, 0), f"{L['field']}: {data.get('field', '')}", lang, 11, True)
     cell_text(t.cell(1, 1), f"{L['lesson']}: {data.get('title', '')}", lang, 11, True)
     spacer(doc, 10)
+    draw_png = approved_drawing_png(data)
+    if draw_png:
+        add_par(doc, "رسم الحصة" if lang == "العربية" else ("Schéma de la leçon" if lang == "الفرنسية" else "Lesson drawing"), lang, "center", True, 13, after=6)
+        doc.add_picture(io.BytesIO(draw_png), width=Inches(5.6))
+        doc.paragraphs[-1].alignment = WD_ALIGN_PARAGRAPH.CENTER
+        spacer(doc, 8)
     for block in data.get("lesson_blocks", []):
         ht = make_table(doc, 1, [PAGE_W], lang)
         shade(ht.cell(0, 0), "F2F2F2")
@@ -1322,6 +1330,7 @@ def _desk_snapshot():
         "photo_saved_at": _photo_saved_at(),
         "guide_done": bool(st.session_state.get("guide_done")),
         "guide_visits": int(st.session_state.get("guide_visits") or 0),
+        "guest_draw_used": int(st.session_state.get("guest_draw_used") or 0),
     }
 
 
@@ -4378,7 +4387,7 @@ def make_deck(d, lang):
                             SlideDeck, 0.3, kind="text", effort="low")
 
 
-def build_slides_html(deck, lang, meta, accent=None):
+def build_slides_html(deck, lang, meta, accent=None, drawing_png=None):
     """صفحة HTML واحدة مستقلة لعرض الشرائح (تعمل بلا إنترنت)."""
     import html as _h
     rtl = lang == "العربية"
@@ -4388,6 +4397,10 @@ def build_slides_html(deck, lang, meta, accent=None):
     sub = " — ".join(x for x in (meta.get("subject"), meta.get("grade")) if x)
     who = " | ".join(x for x in (meta.get("teacher"), meta.get("school")) if x)
     parts = [f"<section class='s t'><h1>{e(deck['title'])}</h1><p>{e(sub)}</p><p class='m'>{e(who)}</p></section>"]
+    if drawing_png:
+        draw_title = "رسم الحصة" if lang == "العربية" else ("Schéma de la leçon" if lang == "الفرنسية" else "Lesson drawing")
+        src = "data:image/png;base64," + base64.b64encode(drawing_png).decode("ascii")
+        parts.append(f"<section class='s'><h2>{e(draw_title)}</h2><img src='{src}' alt=''></section>")
     for sl in deck["slides"]:
         li = "".join(f"<li>{e(b)}</li>" for b in sl["bullets"])
         parts.append(f"<section class='s'><h2>{e(sl['heading'])}</h2><ul>{li}</ul></section>")
@@ -4406,6 +4419,7 @@ font-family:'Segoe UI','Noto Naskh Arabic','Noto Sans Arabic',Tahoma,Arial,sans-
 .s p{{font-size:clamp(18px,3vw,42px);margin:0;overflow-wrap:anywhere}}.s p.m{{color:var(--mu);font-size:clamp(15px,2.2vw,30px)}}
 .s ul{{margin:0;padding-inline-start:1.1em;font-size:clamp(18px,3.4vw,52px);line-height:1.5}}
 .s li{{margin-bottom:1.4vh;overflow-wrap:anywhere}}.s.t{{align-items:center;text-align:center}}
+.s img{{max-width:100%;max-height:62vh;object-fit:contain;align-self:center}}
 #bar{{position:fixed;top:0;inset-inline-start:0;height:6px;background:var(--ac);width:0;transition:width .25s}}
 #nav{{position:fixed;bottom:2vh;left:0;right:0;display:flex;justify-content:center;align-items:center;gap:12px;direction:ltr}}
 #nav button{{background:var(--ac);color:#fff;border:0;border-radius:999px;font-size:clamp(18px,2.6vw,30px);padding:.5em 1.1em;cursor:pointer}}
@@ -4433,6 +4447,283 @@ document.addEventListener('touchend',function(e){{if(sx===null)return;var d=e.ch
 if(Math.abs(d)>50){{(d<0)===R?pv():nx()}}sx=null}});
 show(0);
 </script></body></html>"""
+
+
+def gemini_key():
+    return _first_setting("GEMINI_API_KEY", "GOOGLE_API_KEY", "GEMINI_KEY", "GOOGLE_GENAI_API_KEY")
+
+
+def image_model_name():
+    return _setting("GEMINI_IMAGE_MODEL", DEFAULT_IMAGE_MODEL).strip() or DEFAULT_IMAGE_MODEL
+
+
+def approved_drawing_png(data):
+    draw = (data or {}).get("drawing") if isinstance(data, dict) else None
+    if not isinstance(draw, dict) or not draw.get("approved"):
+        return None
+    raw = draw.get("composed") or ""
+    if not raw:
+        return None
+    try:
+        return base64.b64decode(raw)
+    except Exception:
+        return None
+
+
+def _drawing_font(size):
+    from PIL import ImageFont
+
+    candidates = [
+        r"C:\Windows\Fonts\tahoma.ttf",
+        r"C:\Windows\Fonts\arial.ttf",
+        r"C:\Windows\Fonts\segoeui.ttf",
+        "/usr/share/fonts/truetype/noto/NotoNaskhArabic-Regular.ttf",
+        "/usr/share/fonts/truetype/noto/NotoSansArabic-Regular.ttf",
+        "/usr/share/fonts/truetype/noto/NotoKufiArabic-Regular.ttf",
+        "/usr/share/fonts/opentype/noto/NotoNaskhArabic-Regular.ttf",
+        "/usr/share/fonts/truetype/dejavu/DejaVuSans.ttf",
+    ]
+    for path in candidates:
+        if os.path.exists(path):
+            try:
+                return ImageFont.truetype(path, size)
+            except Exception:
+                continue
+    return ImageFont.load_default()
+
+
+def _drawing_label(text, lang):
+    text = western_digits(text).strip()
+    if not text:
+        return ""
+    if lang == "العربية" or any("\u0600" <= ch <= "\u06FF" for ch in text):
+        try:
+            import arabic_reshaper
+            from bidi.algorithm import get_display
+            return get_display(arabic_reshaper.reshape(text))
+        except Exception:
+            return text
+    return text
+
+
+def compose_drawing(image_bytes, title, labels, lang):
+    """يضع العناوين فوق الرسم بخط حقيقي، بلا الاعتماد على حروف داخل الصورة."""
+    from PIL import Image, ImageDraw
+
+    im = Image.open(io.BytesIO(image_bytes)).convert("RGB")
+    width = 1200
+    height = max(1, int(im.height * width / max(im.width, 1)))
+    im = im.resize((width, height))
+    clean_labels = [western_digits(x).strip() for x in (labels or []) if str(x).strip()][:6]
+    title = western_digits(title or "").strip()
+    line_h = 42
+    pad = 28
+    extra = pad * 2 + (line_h if title else 0) + line_h * len(clean_labels)
+    canvas = Image.new("RGB", (width, height + extra), "#fffdf8")
+    canvas.paste(im, (0, 0))
+    draw = ImageDraw.Draw(canvas)
+    draw.rectangle((0, height, width, height + extra), fill="#fffdf8")
+    draw.line((0, height, width, height), fill="#c4a35a", width=3)
+    y = height + pad
+    rtl = lang == "العربية"
+    if title:
+        font = _drawing_font(30)
+        shown = _drawing_label(title, lang)
+        box = draw.textbbox((0, 0), shown, font=font)
+        tw = box[2] - box[0]
+        x = width - pad - tw if rtl else pad
+        draw.text((x, y), shown, font=font, fill="#1a2744")
+        y += line_h
+    font = _drawing_font(26)
+    for i, label in enumerate(clean_labels, 1):
+        shown = _drawing_label(f"{i}. {label}", lang)
+        box = draw.textbbox((0, 0), shown, font=font)
+        tw = box[2] - box[0]
+        x = width - pad - tw if rtl else pad
+        draw.text((x, y), shown, font=font, fill="#1a2744")
+        y += line_h
+    out = io.BytesIO()
+    canvas.save(out, "PNG")
+    return out.getvalue()
+
+
+def drawing_prompt(draft, lang, kind, wish):
+    notes = []
+    for block in (draft.get("lesson_blocks") or [])[:4]:
+        notes.append(f"{block.get('heading', '')}: {(block.get('content') or '')[:220]}")
+    return (
+        "Create one clean educational classroom illustration for a Tunisian middle-school or secondary lesson.\n"
+        f"Lesson title: {draft.get('title') or ''}\n"
+        f"Axis: {draft.get('field') or ''}\n"
+        f"Lesson language: {lang}\n"
+        f"Drawing type: {kind}\n"
+        f"Teacher request: {wish or 'a simple diagram that helps explain this lesson'}\n"
+        "Lesson notes:\n" + "\n".join(notes) + "\n"
+        "Rules:\n"
+        "- Do not write any letters, words, numbers, labels, captions, watermarks, or logos in the image.\n"
+        "- Leave a calm empty margin. Real labels will be added later as text.\n"
+        "- Do not copy a textbook page, a ministry book figure, or a copyrighted illustration.\n"
+        "- No real identifiable children, no violence, and no exam answers.\n"
+        "- Keep it simple, printable, high contrast, and suitable for a classroom board and an A4 paper.\n"
+        "- One scene only."
+    )
+
+
+def _gemini_image_from_response(payload):
+    for cand in payload.get("candidates") or []:
+        content = cand.get("content") or {}
+        for part in content.get("parts") or []:
+            blob = part.get("inlineData") or part.get("inline_data") or {}
+            data = blob.get("data")
+            if data:
+                return base64.b64decode(data)
+    return None
+
+
+def generate_lesson_drawing(prompt):
+    key = gemini_key()
+    if not key:
+        raise RuntimeError("الرسم غير متاح الآن. جذاذتك وعرضك كما هما.")
+    models = [image_model_name()]
+    for name in IMAGE_MODEL_FALLBACKS:
+        if name not in models:
+            models.append(name)
+    last_error = None
+    for model in models:
+        for modalities in (["IMAGE"], ["TEXT", "IMAGE"]):
+            body = {
+                "contents": [{"role": "user", "parts": [{"text": prompt}]}],
+                "generationConfig": {
+                    "responseModalities": modalities,
+                    "imageConfig": {"aspectRatio": "4:3", "imageSize": "1K"},
+                },
+            }
+            req = urllib.request.Request(
+                f"https://generativelanguage.googleapis.com/v1beta/models/{model}:generateContent",
+                data=json.dumps(body).encode("utf-8"),
+                headers={"Content-Type": "application/json", "x-goog-api-key": key},
+                method="POST",
+            )
+            try:
+                with urllib.request.urlopen(req, timeout=90) as resp:
+                    payload = json.loads(resp.read().decode("utf-8"))
+                image = _gemini_image_from_response(payload)
+                if image:
+                    return image
+                last_error = RuntimeError("empty image")
+            except Exception as e:
+                last_error = e
+                log.warning("تعذر رسم الحصة بالنموذج %s", model)
+                continue
+    raise last_error or RuntimeError("تعذّر إكمال هذه الخطوة الآن. مكتبك محفوظ. أعد المحاولة بعد قليل.")
+
+
+def _save_lesson_drawing(draw):
+    d = st.session_state.get("draft_lesson") or {}
+    d["drawing"] = draw
+    st.session_state.draft_lesson = d
+    save_draft(st.session_state["chat_id_lesson"], "lesson", d)
+
+
+def _drawing_allowed():
+    user = st.session_state.get("user") or {}
+    if user.get("email"):
+        tries = int(((st.session_state.get("draft_lesson") or {}).get("drawing") or {}).get("tries") or 0)
+        if tries >= 3:
+            st.warning("أعدت الرسم ثلاث مرات لهذه الجذاذة. اعتمد الرسم الحالي أو احذفه.")
+            return False
+        return True
+    if int(st.session_state.get("guest_draw_used", 0)) >= 1:
+        st.warning("جرّبت الرسم. ادخل ببريدك لتتابع.")
+        return False
+    return True
+
+
+def lesson_drawing_ui(lang):
+    d = st.session_state.get("draft_lesson")
+    if not d:
+        return
+    st.markdown(
+        """<div class="paper-card">
+        <div class="paper-kicker">رسم الحصة</div>
+        <h3>إن احتجت رسماً، اطلبه هنا.</h3>
+        <p>مخطط أو خريطة صماء أو وضعية. لا يدخل الورقة ولا العرض قبل أن تعتمده.</p>
+        </div>""",
+        unsafe_allow_html=True,
+    )
+    if not gemini_key():
+        st.caption("الرسم غير متاح الآن. جذاذتك وعرضك كما هما.")
+        return
+    draw = d.get("drawing") if isinstance(d.get("drawing"), dict) else {}
+    kind = st.selectbox("نوع الرسم", ["مخطط", "خريطة صماء", "وضعية", "رسم آخر"], key="draw_kind")
+    wish = st.text_input("ماذا تريد في الرسم (اختياري)", key="draw_wish", placeholder="مثال: دورة الماء بلا أسماء")
+    default_labels = draw.get("labels_text")
+    if default_labels is None:
+        default_labels = western_digits(d.get("title") or "")
+    label_key = f"draw_labels_{st.session_state.get('chat_id_lesson', 'lesson')}"
+    if label_key not in st.session_state:
+        st.session_state[label_key] = default_labels
+    labels_text = st.text_area("عناوين على الرسم، عنوان في كل سطر", key=label_key, height=90)
+    if st.button("ابنِ الرسم", key="draw_build", use_container_width=True):
+        if _drawing_allowed():
+            with st.spinner("أجهّز الرسم..."):
+                try:
+                    raw = generate_lesson_drawing(drawing_prompt(d, lang, kind, wish.strip()))
+                    labels = [x.strip() for x in labels_text.splitlines() if x.strip()]
+                    composed = compose_drawing(raw, d.get("title") or "", labels, lang)
+                    tries = int(draw.get("tries") or 0) + 1
+                    _save_lesson_drawing({
+                        "kind": kind,
+                        "wish": wish.strip(),
+                        "labels_text": labels_text,
+                        "image": base64.b64encode(raw).decode("ascii"),
+                        "composed": base64.b64encode(composed).decode("ascii"),
+                        "approved": False,
+                        "tries": tries,
+                    })
+                    if not (st.session_state.get("user") or {}).get("email"):
+                        st.session_state.guest_draw_used = int(st.session_state.get("guest_draw_used", 0)) + 1
+                    st.rerun()
+                except Exception as e:
+                    log.exception("lesson drawing")
+                    st.error(friendly_error(e) if "الرسم غير متاح" not in str(e) else str(e))
+    draw = (st.session_state.get("draft_lesson") or {}).get("drawing")
+    if not isinstance(draw, dict) or not draw.get("composed"):
+        return
+    try:
+        st.image(base64.b64decode(draw["composed"]), use_container_width=True)
+    except Exception:
+        st.caption("تعذّر عرض الرسم الآن. جذاذتك محفوظة.")
+        return
+    if draw.get("approved"):
+        st.success("اعتمدت الرسم. يدخل الورقة والعرض.")
+    else:
+        st.caption("راجع الرسم والعناوين. لا يدخل الورقة ولا العرض قبل الاعتماد.")
+    c1, c2, c3 = st.columns(3)
+    if c1.button("حدّث العناوين", key="draw_relabel", use_container_width=True):
+        try:
+            raw = base64.b64decode(draw.get("image") or "")
+            labels = [x.strip() for x in labels_text.splitlines() if x.strip()]
+            composed = compose_drawing(raw, d.get("title") or "", labels, lang)
+            draw["labels_text"] = labels_text
+            draw["composed"] = base64.b64encode(composed).decode("ascii")
+            draw["approved"] = False
+            _save_lesson_drawing(draw)
+            st.rerun()
+        except Exception:
+            log.exception("relabel drawing")
+            st.error("تعذّر تحديث العناوين الآن. الرسم السابق محفوظ.")
+    if not draw.get("approved") and c2.button("اعتمد هذا الرسم", type="primary", key="draw_ok", use_container_width=True):
+        draw["approved"] = True
+        _save_lesson_drawing(draw)
+        st.rerun()
+    if c3.button("احذف الرسم", key="draw_del", use_container_width=True):
+        d = st.session_state.get("draft_lesson") or {}
+        d.pop("drawing", None)
+        st.session_state.draft_lesson = d
+        save_draft(st.session_state["chat_id_lesson"], "lesson", d)
+        st.session_state.pop(f"draw_labels_{st.session_state.get('chat_id_lesson', 'lesson')}", None)
+        st.rerun()
 
 
 def preview_lesson(lang, attach, part="all"):
@@ -4564,7 +4855,7 @@ def preview_lesson(lang, attach, part="all"):
                     except Exception as e:
                         log.exception("deck edit")
                         st.error(friendly_error(e))
-        _html = build_slides_html(_sd[1], lang, doc_meta(), accent_for("lesson"))
+        _html = build_slides_html(_sd[1], lang, doc_meta(), accent_for("lesson"), approved_drawing_png(d))
         try:
             import streamlit.components.v1 as components
             components.html(_html, height=560, scrolling=False)
@@ -5063,6 +5354,7 @@ PRIVACY_TEXT = """
 - صور أوراق التلاميذ تُحفظ 14 يوماً ثم تُحذف. العلامات تبقى.
 - أوراقك لا تُستخدم لتدريب عام.
 - يُرسَل نص طلباتك وصور الوثائق التي ترفعها إلى خدمة ذكاء اصطناعي خارجية (OpenAI) لمعالجتها فقط.
+- إن طلبت رسم الحصة، يُرسل وصف الرسم إلى خدمة صور خارجية (Gemini) لإنشائه فقط. الرسم لا يدخل الورقة ولا العرض قبل أن تعتمده.
 - نحفظ بريدك وملفك البيداغوجي ومحادثاتك لنوفّر لك الخدمة وتجدها لاحقاً.
 - الدخول بالبريد يتم برمز قصير نرسله إلى بريدك. لا نطلب كلمة سر.
 - عند الاشتراك نحفظ مدة الدفع ومرجع العملية. لا نحفظ رقم بطاقتك. الدفع يتم على صفحة Flouci أو بتحويل تكتبه أنت.
@@ -5179,6 +5471,7 @@ try:
     [data-testid="stMarkdownContainer"] pre, [data-testid="stMarkdownContainer"] code {
       white-space: pre-wrap !important; overflow-wrap: anywhere; max-width: 100%; }
     iframe { max-width: 100% !important; }
+    [data-testid="stImage"] img { max-width: 100% !important; height: auto !important; }
     [data-testid="stMultiSelect"] { max-width: 100% !important; }
     [data-testid="stMultiSelect"] [data-baseweb="select"] > div {
       min-height: 48px !important; height: auto !important; flex-wrap: wrap !important; }
@@ -5701,6 +5994,8 @@ try:
             }
         if isinstance(_desk.get("lesson_built"), dict) and _desk["lesson_built"].get("lesson"):
             st.session_state._lesson_built = dict(_desk["lesson_built"])
+        if isinstance(_desk.get("guest_draw_used"), int):
+            st.session_state.guest_draw_used = max(0, int(_desk["guest_draw_used"]))
         if _desk.get("exam_grade") in GRADES_SECONDARY:
             st.session_state.exam_grade = _desk["exam_grade"]
         if _desk.get("exam_section") in SECTIONS:
@@ -6458,6 +6753,7 @@ try:
                 workshop("lesson", "اطلب تعديلاً على الجذاذة...", lesson_system, LessonTurn, prof("creativity"), handle_forced=False)
             lesson_attach = st.checkbox("إرفاق صور الصفحات كملحق", key="lesson_attach")
             color_picker_ui("lesson")
+            lesson_drawing_ui(LANG)
             preview_lesson(LANG, lesson_attach, "export")
             _saved_lesson_method = current_lesson_method()
             if _saved_lesson_method:
