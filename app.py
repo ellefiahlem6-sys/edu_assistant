@@ -1303,6 +1303,8 @@ def _desk_snapshot():
         "identity_ok": bool(st.session_state.get("pf_identity_ok")),
         "language_locked": bool(st.session_state.get("pf_language_locked")),
         "grading_methods": dict(st.session_state.get("pf_grading_methods") or {}),
+        "lesson_methods": dict(st.session_state.get("pf_lesson_methods") or {}),
+        "exam_methods": dict(st.session_state.get("pf_exam_methods") or {}),
         "grade_view": st.session_state.get("grade_view"),
         "grade_unlocked": st.session_state.get("_grade_unlocked"),
         "barem_ok": st.session_state.get("_barem_ok"),
@@ -3574,7 +3576,8 @@ PROFILE_DEFAULTS = {
     "name": "", "school": "المعهد الثانوي", "cycle": "إعدادي وثانوي", "grade": "السابعة أساسي", "section": SECTION_NONE,
     "subject": "", "language": "العربية", "creativity": 0.7,
     "method_lesson": "", "method_exam": "", "method_grading": "", "notes": "",
-    "doc_design": "رسمي مؤطر", "grades": ["السابعة أساسي"], "exam_methods": {}, "grading_methods": {}, "identity_ok": False,
+    "doc_design": "رسمي مؤطر", "grades": ["السابعة أساسي"],
+    "lesson_methods": {}, "exam_methods": {}, "grading_methods": {}, "identity_ok": False,
 }
 
 def lesson_hints(subject, grade, section=None):
@@ -3897,7 +3900,7 @@ def init_profile_state():
             v = u["display"] if u["email"] else ""
         if k == "grades" and not isinstance(v, list):
             v = [saved.get("grade") or PROFILE_DEFAULTS["grade"]]
-        if k in ("exam_methods", "grading_methods") and not isinstance(v, dict):
+        if k in ("lesson_methods", "exam_methods", "grading_methods") and not isinstance(v, dict):
             v = {}
         if k == "identity_ok":
             v = bool(v) or bool(str(saved.get("name") or "").strip() and str(saved.get("school") or "").strip()
@@ -3951,6 +3954,63 @@ def subject_exam_preset(subject):
         if subject in subjects:
             return PRESETS[name]["exam"]
     return ""
+
+
+def current_lesson_method():
+    methods = prof("lesson_methods")
+    if not isinstance(methods, dict):
+        methods = {}
+    saved = str(methods.get(exam_method_key(
+        prof("subject"),
+        st.session_state.get("prep_grade") or prof("grade"),
+        st.session_state.get("prep_section") or prof("section") or SECTION_NONE,
+    )) or "").strip()
+    if saved:
+        return saved
+    return prof("method_lesson").strip()
+
+
+def save_lesson_method(text):
+    text = (text or "").strip()
+    if not text:
+        return
+    methods = dict(prof("lesson_methods") or {})
+    methods[exam_method_key(
+        prof("subject"),
+        st.session_state.get("prep_grade") or prof("grade"),
+        st.session_state.get("prep_section") or prof("section") or SECTION_NONE,
+    )] = text
+    st.session_state.pf_lesson_methods = methods
+    email = (st.session_state.get("user") or {}).get("email")
+    if email:
+        save_profile(email, {k: st.session_state.get(f"pf_{k}", PROFILE_DEFAULTS[k]) for k in PROFILE_DEFAULTS})
+
+
+def lesson_edit_lines():
+    lines = []
+    for message in st.session_state.get("messages_lesson") or []:
+        if message.get("role") != "user":
+            continue
+        text = str(message.get("content") or "").strip()
+        if text and not text.startswith("ابنِ جذاذة"):
+            lines.append(text)
+    return lines[-3:]
+
+
+def summarize_lesson_method(draft):
+    lines = ["طريقة هذه الجذاذة، للمراجعة قبل الحفظ:"]
+    for block in (draft or {}).get("lesson_blocks") or []:
+        heading = str(block.get("heading") or "").strip()
+        if heading:
+            lines.append(f"- {heading}")
+    edits = lesson_edit_lines()
+    if len(edits) >= 2:
+        lines.append("تعديلات طلبها الأستاذ بعد المسودة:")
+        lines.extend(f"- {item[:140]}" for item in edits)
+    elif edits:
+        lines.append("تعديل طلبه الأستاذ: " + edits[-1][:160])
+    lines.append("أحافظ على هذا الترتيب في الحصص القادمة. القرار يبقى للأستاذ.")
+    return "\n".join(lines)
 
 
 def current_exam_method():
@@ -4025,7 +4085,12 @@ def summarize_exam_method(draft):
 
 
 def method_text(kind):
-    method = current_exam_method() if kind == "exam" else prof(f"method_{kind}").strip()
+    if kind == "exam":
+        method = current_exam_method()
+    elif kind == "lesson":
+        method = current_lesson_method()
+    else:
+        method = prof(f"method_{kind}").strip()
     notes = prof("notes").strip()
     out = method or "لم يحدد الأستاذ طريقة بعد: اقترح هيكلاً بسيطاً مناسباً لمادته وأخبره به ليعدّله."
     if notes:
@@ -5649,6 +5714,10 @@ try:
             st.session_state.ex_total = float(_desk["exam_total"])
         if isinstance(_desk.get("grading_methods"), dict):
             st.session_state.pf_grading_methods = dict(_desk["grading_methods"])
+        if isinstance(_desk.get("lesson_methods"), dict):
+            st.session_state.pf_lesson_methods = dict(_desk["lesson_methods"])
+        if isinstance(_desk.get("exam_methods"), dict):
+            st.session_state.pf_exam_methods = dict(_desk["exam_methods"])
         if _desk.get("grade_view") in (1, 2, 3):
             st.session_state.grade_view = int(_desk["grade_view"])
         if _desk.get("grade_unlocked") in (1, 2, 3):
@@ -5945,43 +6014,45 @@ try:
     # ---------- ملفي (يُنفَّذ أولاً لتكون القيم محدّثة) ----------
     def profile_ui():
         st.subheader("ملفي البيداغوجي")
-        st.caption("املأه مرة واحدة. اسمك ومؤسستك وطريقتك تُطبع على كل جذاذة وفرض من بعد.")
+        st.caption("اسمك ومعهدك يظهران على الورقة. الطريقة تُقترح بعد عملك، وأنت تعتمدها.")
         c1, c2 = st.columns(2)
         c1.text_input("الاسم واللقب (يظهر في الوثائق)", key="pf_name")
         c2.text_input("المؤسسة", key="pf_school")
         st.caption("المادة والمستوى تختارهما من صفحة الجذاذة. اللغة تتبع المادة والمستوى، ويمكنك تغييرها هنا.")
-        st.slider("درجة الإبداع", 0.1, 1.0, step=0.1, key="pf_creativity", help="0.1 دقيق جداً (رياضيات)، 1.0 إبداعي (تاريخ)")
-        color_picker_ui("profile")
-
-        st.markdown("#### 🧭 طريقتي في العمل")
-        st.caption("اكتب بكلامك كيف تحضّر درسك وكيف تبني امتحانك، أو دع التطبيق يتعلمها من وثائقك السابقة.")
-        pc1, pc2 = st.columns([3, 1])
-        with pc1:
-            preset = st.selectbox("قالب جاهز حسب المجال (اختياري، تعدّله كما تشاء)", [PRESET_NONE] + list(PRESETS), key="preset_pick")
-        with pc2:
-            st.write("")
-            preset_go = st.button("تطبيق القالب", key="preset_go", use_container_width=True)
-        if preset_go and preset != PRESET_NONE:
-            st.session_state["replace_method_lesson"] = PRESETS[preset]["lesson"]
-            st.session_state["replace_method_exam"] = PRESETS[preset]["exam"]
-            st.rerun()
-        for kind, label, ph in (
-            ("lesson", "طريقتي في تحضير الدرس", "مثال: أبدأ بوضعية انطلاق، ثم سند ووثيقة، ثم أنشطة، وأختم بتقييم من 3 أسئلة."),
-            ("exam", "طريقتي في بناء الامتحان", "مثال: جزء للمعرفة (8 ن)، جزء للتطبيق (8 ن)، ووضعية إدماجية (4 ن)."),
-            ("grading", "طريقتي في التصحيح", "مثال: أخصم نصف نقطة على الإملاء، ولا أعطي العلامة كاملة دون تعليل، وأحتسب المنهجية."),
-        ):
-            replace = st.session_state.pop(f"replace_method_{kind}", None)
-            if replace:
-                st.session_state[f"pf_method_{kind}"] = replace
-            pending = st.session_state.pop(f"pending_method_{kind}", None)
-            if pending:
-                cur = st.session_state.get(f"pf_method_{kind}", "").strip()
-                st.session_state[f"pf_method_{kind}"] = (cur + "\n\n" if cur else "") + pending
-            st.text_area(label, key=f"pf_method_{kind}", height=140, placeholder=ph)
-        st.text_area("ملاحظات خاصة (مؤسستي، منهاجي، تفضيلاتي...)", key="pf_notes", height=90)
-
-        with st.expander("قلّد طريقتي: صوّر وثيقة سابقة أو اختر ملفها"):
-            kind_label = st.radio("نوع الوثيقة", ["جذاذة", "امتحان"], horizontal=True, key="mimic_kind")
+        _lesson_saved = current_lesson_method()
+        _exam_saved = current_exam_method()
+        _grade_saved = current_grading_method()
+        if _lesson_saved or _exam_saved or _grade_saved:
+            st.caption("طريقة محفوظة لهذه المادة وهذا المستوى. الحصة والفرض والتصحيح التالية تُبنى عليها، ويمكنك تعديلها.")
+        with st.expander("إن شئت، أكمل طريقتك هنا"):
+            st.caption("هذه الخانات تساعد. المكتب يتعلم أيضاً من الجذاذة والفرض والأوراق التي تعتمدها.")
+            st.slider("درجة الإبداع", 0.1, 1.0, step=0.1, key="pf_creativity", help="0.1 دقيق جداً (رياضيات)، 1.0 إبداعي (تاريخ)")
+            color_picker_ui("profile")
+            pc1, pc2 = st.columns([3, 1])
+            with pc1:
+                preset = st.selectbox("قالب جاهز حسب المجال (اختياري، تعدّله كما تشاء)", [PRESET_NONE] + list(PRESETS), key="preset_pick")
+            with pc2:
+                st.write("")
+                preset_go = st.button("تطبيق القالب", key="preset_go", use_container_width=True)
+            if preset_go and preset != PRESET_NONE:
+                st.session_state["replace_method_lesson"] = PRESETS[preset]["lesson"]
+                st.session_state["replace_method_exam"] = PRESETS[preset]["exam"]
+                st.rerun()
+            for kind, label, ph in (
+                ("lesson", "طريقتي في تحضير الدرس", "مثال: أبدأ بوضعية انطلاق، ثم سند ووثيقة، ثم أنشطة، وأختم بتقييم من 3 أسئلة."),
+                ("exam", "طريقتي في بناء الامتحان", "مثال: جزء للمعرفة (8 ن)، جزء للتطبيق (8 ن)، ووضعية إدماجية (4 ن)."),
+                ("grading", "طريقتي في التصحيح", "مثال: أخصم نصف نقطة على الإملاء، ولا أعطي العلامة كاملة دون تعليل، وأحتسب المنهجية."),
+            ):
+                replace = st.session_state.pop(f"replace_method_{kind}", None)
+                if replace:
+                    st.session_state[f"pf_method_{kind}"] = replace
+                pending = st.session_state.pop(f"pending_method_{kind}", None)
+                if pending:
+                    cur = st.session_state.get(f"pf_method_{kind}", "").strip()
+                    st.session_state[f"pf_method_{kind}"] = (cur + "\n\n" if cur else "") + pending
+                st.text_area(label, key=f"pf_method_{kind}", height=140, placeholder=ph)
+            st.text_area("ملاحظات خاصة (مؤسستي، منهاجي، تفضيلاتي...)", key="pf_notes", height=90)
+            kind_label = st.radio("قلّد طريقتي من وثيقة سابقة", ["جذاذة", "امتحان"], horizontal=True, key="mimic_kind")
             st.caption("اضغط «صوّر الصفحة» وضع الورقة داخل الإطار. تحتها صور وملفات.")
             imgs = capture_sources("mimic", file_label="📁 أو اختر صورة أو PDF أو أي ملف")
             if st.button("🔍 حلّل أسلوبي", key="mimic_go"):
@@ -6388,6 +6459,26 @@ try:
             lesson_attach = st.checkbox("إرفاق صور الصفحات كملحق", key="lesson_attach")
             color_picker_ui("lesson")
             preview_lesson(LANG, lesson_attach, "export")
+            _saved_lesson_method = current_lesson_method()
+            if _saved_lesson_method:
+                st.caption("طريقة محفوظة لهذه المادة وهذا المستوى. الحصة التالية تُبنى عليها.")
+            if st.session_state.pop("_lesson_method_saved", False):
+                st.success("حُفظت طريقتك لهذه المادة وهذا المستوى.")
+            if st.button("أحفظ هذه الطريقة للحصص القادمة", key="lesson_keep_method", use_container_width=True):
+                summary = summarize_lesson_method(st.session_state.get("draft_lesson"))
+                st.session_state.lesson_method_draft = summary
+                st.session_state.lesson_method_edit = summary
+                st.rerun()
+            if st.session_state.get("lesson_method_draft"):
+                if "lesson_method_edit" not in st.session_state:
+                    st.session_state.lesson_method_edit = st.session_state.lesson_method_draft
+                st.text_area("هذه طريقتك في هذه الجذاذة. عدّلها ثم اعتمدها.", key="lesson_method_edit", height=160)
+                if st.button("اعتمد هذه الطريقة", type="primary", key="lesson_method_save", use_container_width=True):
+                    save_lesson_method(st.session_state.get("lesson_method_edit"))
+                    st.session_state.pop("lesson_method_draft", None)
+                    st.session_state.pop("lesson_method_edit", None)
+                    st.session_state._lesson_method_saved = True
+                    st.rerun()
             _built_ref = _built_lesson_ref()
             _built_parts = _sig_parts(_built_ref.get("sig")) or (
                 prof("subject"),
