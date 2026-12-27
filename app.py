@@ -5293,14 +5293,12 @@ def open_email_desk(email):
 
 def email_box(key):
     pending = (st.session_state.get("login_pending") or "").strip().lower()
-    email = st.text_input(
-        "📧 بريدك الإلكتروني",
-        value=pending,
-        key=f"email_{key}",
-        placeholder="name@example.com",
-        disabled=bool(pending),
-    )
     if not pending:
+        email = st.text_input(
+            "📧 بريدك الإلكتروني",
+            key=f"email_{key}",
+            placeholder="name@example.com",
+        )
         if st.button("أرسل الرمز", key=f"go_{key}", use_container_width=True):
             try:
                 status = request_login_code(email)
@@ -5317,6 +5315,7 @@ def email_box(key):
             else:
                 st.error("تعذر إرسال الرمز الآن. أعد المحاولة بعد قليل.")
         return
+    st.caption(f"الرمز أُرسل إلى {pending}")
     st.caption("أرسلنا رمزاً من 6 أرقام إلى بريدك. صلاحيته 10 دقائق.")
     code = st.text_input("الرمز", key=f"code_{key}", placeholder="000000", max_chars=6)
     c1, c2 = st.columns(2)
@@ -5335,6 +5334,8 @@ def email_box(key):
             st.error("انتهت صلاحية الرمز. اطلب رمزاً جديداً.")
     if c2.button("بريد آخر", key=f"code_back_{key}", use_container_width=True):
         st.session_state.login_pending = ""
+        st.session_state.pop(f"email_{key}", None)
+        st.session_state.pop(f"code_{key}", None)
         st.rerun()
     if st.button("أرسل رمزاً جديداً", key=f"code_again_{key}", use_container_width=True):
         try:
@@ -6279,7 +6280,7 @@ try:
     if st.session_state.pop("_photos_expired_notice", False):
         st.caption("حُذفت صور أوراق التلاميذ بعد 14 يوماً. العلامات بقيت.")
     if not prof("subject").strip():
-        st.caption("اختر المادة من صفحة الجذاذة لتظهر المحاور والدروس.")
+        st.caption("اختر المادة أولاً. بعدها تظهر المحاور، ثم الدروس.")
 
     if identity_ready():
         st.caption(f"على الورقة: {prof('name')} · {prof('school')}")
@@ -6648,7 +6649,7 @@ try:
                 hints = usable_hints(lesson_hints(prof("subject"), prep_grade, prep_section)) if prof("subject").strip() and prof("subject") != SUBJECT_CHOICES[0] else {}
                 hint_sig = f"{prof('subject')}|{prep_grade}|{prep_section}"
                 if not prof("subject").strip() or prof("subject") == SUBJECT_CHOICES[0]:
-                    st.caption("بعد اختيار المادة والمستوى تظهر أسماء المحاور، ثم أسماء الدروس.")
+                    st.info("اختر المادة أولاً. بعدها تظهر المحاور، ثم الدروس.")
                     prep_axis, prep_title = "", ""
                 elif hints:
                     axes = list(hints)
@@ -6892,7 +6893,9 @@ try:
                 ex_date = d3.date_input("التاريخ", datetime.now(), key="ex_date").strftime("%d/%m/%Y")
                 hints = usable_hints(lesson_hints(prof("subject"), exam_grade, exam_section))
                 lesson_choices = []
-                if not subject_taught(prof("subject"), exam_grade, exam_section):
+                if not prof("subject").strip() or prof("subject") == SUBJECT_CHOICES[0]:
+                    st.info("اختر المادة من صفحة الجذاذة أولاً. بعدها تظهر دروس الفرض.")
+                elif not subject_taught(prof("subject"), exam_grade, exam_section):
                     st.caption("هذه المادة لا تُدرَّس في هذا المستوى. اختر مادة أخرى.")
                 elif hints:
                     for axis, lessons in hints.items():
