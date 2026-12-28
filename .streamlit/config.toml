@@ -6,5 +6,8 @@ secondaryBackgroundColor = "#ffffff"
 textColor = "#1a2744"
 font = "sans serif"
 
+[server]
+enableStaticServing = true
+
 [client]
 showErrorDetails = "none"

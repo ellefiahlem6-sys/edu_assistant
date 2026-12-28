@@ -5407,9 +5407,36 @@ PRIVACY_TEXT = """
 """
 CONTACT_EMAIL = _setting("CONTACT_EMAIL", "")
 ADMIN_EMAIL = _setting("ADMIN_EMAIL", "").strip().lower()
+APP_ROOT = os.path.dirname(os.path.abspath(__file__))
+LOGO_PATH = os.path.join(APP_ROOT, "logo.png")
+
+
+def logo_data_uri():
+    if not os.path.isfile(LOGO_PATH):
+        return ""
+    with open(LOGO_PATH, "rb") as fh:
+        return "data:image/png;base64," + base64.b64encode(fh.read()).decode("ascii")
+
 
 try:
-    st.set_page_config(page_title="مكتبي البيداغوجي", page_icon="🎓", layout="wide", initial_sidebar_state="collapsed")
+    st.set_page_config(
+        page_title="مكتبي البيداغوجي",
+        page_icon=LOGO_PATH if os.path.isfile(LOGO_PATH) else "🎓",
+        layout="wide",
+        initial_sidebar_state="collapsed",
+    )
+    st.html(
+        """<script>
+        (function () {
+          if (document.querySelector('link[rel="apple-touch-icon"]')) return;
+          var link = document.createElement("link");
+          link.rel = "apple-touch-icon";
+          link.href = "/app/static/apple-touch-icon.png";
+          document.head.appendChild(link);
+        })();
+        </script>""",
+        unsafe_allow_javascript=True,
+    )
 
     st.html(
         """<div data-desk-token="__TOK__" hidden></div>
@@ -5542,6 +5569,11 @@ try:
     .land-mail {
       background: #fff; border: 1px solid #eadfce; border-radius: 16px; padding: 14px 16px 6px; margin: 8px 0 12px; }
     .hero-card { border-bottom: 3px solid #c4a35a; }
+    .hero-brand { display: flex; align-items: center; gap: 14px; }
+    .hero-brand img {
+      width: 64px; height: 64px; border-radius: 16px; background: #f4efe6;
+      flex: 0 0 auto; object-fit: cover; }
+    .hero-brand .hero-copy { min-width: 0; }
     .desk-hero {
       background: #1a2744; color: #f6f1e8; border-radius: 20px; padding: 22px 24px 18px;
       margin: 4px 0 16px; border-bottom: 3px solid #c4a35a; }
@@ -5776,6 +5808,7 @@ try:
       .phone-shot-main { min-height: 68px; font-size: 22px; }
       .land-cards { grid-template-columns: 1fr; }
       .hero-card h1 { font-size: 28px !important; }
+      .hero-brand img { width: 56px; height: 56px; border-radius: 14px; }
     }
     [data-baseweb="input"] > div, [data-baseweb="textarea"] > div, [data-baseweb="select"] > div {
       background: #fff !important; border-radius: 10px !important; }
@@ -5817,7 +5850,9 @@ try:
     [data-testid="stMarkdownContainer"] .hero-card div,
     [data-testid="stMarkdownContainer"] .hero-card h1 {
       color: #f6f1e8 !important; }
-    [data-testid="stMarkdownContainer"] .hero-card div:first-child { color: #c4a35a !important; }
+    [data-testid="stMarkdownContainer"] .hero-card .hero-kicker { color: #c4a35a !important; }
+    [data-testid="stMain"] [data-testid="stMarkdownContainer"] .hero-card p { color: #f6f1e8 !important; }
+    [data-testid="stMarkdownContainer"] .hero-brand img { background: #f4efe6 !important; }
     [data-testid="stMarkdownContainer"] .land-card strong,
     [data-testid="stMarkdownContainer"] .land-mail strong { color: #1a2744 !important; }
     [data-testid="stMarkdownContainer"] .land-card p { color: #5c5346 !important; }
@@ -5952,11 +5987,21 @@ try:
             st.rerun()
 
     if "user" not in st.session_state:
+        _logo = logo_data_uri()
+        _logo_html = (
+            f'<img src="{_logo}" alt="مكتبي البيداغوجي" width="64" height="64" />'
+            if _logo else ""
+        )
         st.markdown(
-            """<div class="hero-card" style="background:#1a2744;color:#f6f1e8;border-radius:20px;padding:28px 26px 22px;margin-bottom:18px">
-            <div style="color:#c4a35a;font-weight:700;font-size:13px">من السابعة أساسي إلى البكالوريا · كل الاختصاصات</div>
+            f"""<div class="hero-card" style="background:#1a2744;color:#f6f1e8;border-radius:20px;padding:28px 26px 22px;margin-bottom:18px">
+            <div class="hero-brand">
+            {_logo_html}
+            <div class="hero-copy">
+            <div class="hero-kicker" style="color:#c4a35a !important;font-weight:700;font-size:13px">من السابعة أساسي إلى البكالوريا · كل الاختصاصات</div>
             <h1 style="color:#ffffff !important;margin:8px 0 6px;font-size:34px">مكتبك البيداغوجي</h1>
             <p style="margin:0;font-size:18px;line-height:1.7;color:#f6f1e8 !important">حضّر حصتك. القرار يبقى لك.</p>
+            </div>
+            </div>
             </div>
             <div class="land-cards">
             <div class="land-card"><strong>الجذاذة</strong><p>المستوى والدرس من البرنامج. المسودة تخرج جاهزة، واسمك على الورقة.</p></div>
